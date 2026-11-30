@@ -8,9 +8,10 @@ from sqlalchemy import create_engine, text
 import urllib.parse
 import io
 from PIL import Image, ImageDraw, ImageFont
+import threading
 
 load_dotenv()
-
+cron_lock = threading.Lock()
 api_key = os.getenv('API_KEY')
 DATABASE_URL = os.getenv('DATABASE')
 engine = create_engine(DATABASE_URL)
@@ -111,7 +112,7 @@ def get_historico_partidas(id_player, week_start=None):
 def fetch_latest_matches(nick, tag):
     nick_seguro = urllib.parse.quote(nick.strip())
     tag_segura = urllib.parse.quote(tag.strip().lstrip('#'))
-    url = f"https://api.henrikdev.xyz/valorant/v3/matches/na/{nick_seguro}/{tag_segura}?mode=competitive&size=100"
+    url = f"https://api.henrikdev.xyz/valorant/v3/matches/na/{nick_seguro}/{tag_segura}?mode=competitive&size=10"
 
     headers = {"Authorization": api_key}
     response = requests.get(url, headers=headers)
@@ -129,7 +130,7 @@ def update_player_profile(id_player, nick, tag, card_url=None):
     elo, rr = None, None
     try:
         mmr_url = f"https://api.henrikdev.xyz/valorant/v1/mmr/na/{nick_seguro}/{tag_segura}"
-        res = requests.get(mmr_url, headers=headers)
+        res = requests.get(mmr_url, headers=headers, timeout=15)
         if res.status_code == 200:
             data = res.json().get('data', {})
             elo = data.get('currenttierpatched')
@@ -151,6 +152,37 @@ def update_player_profile(id_player, nick, tag, card_url=None):
     except Exception as e:
         print(f"Erro ao atualizar perfil no banco: {e}")
 
+def _executar_atualizacao_em_background():
+    if not cron_lock.acquire(blocking=False):
+        print("[Cron] Atualização já está em andamento. Ignorando chamada duplicada.")
+        return
+
+    try:
+        jogadores = get_all_players()
+        sucessos = 0
+        print(f"[Cron] Iniciando atualização de {len(jogadores)} jogadores...")
+
+        for jogador in jogadores:
+            nick = jogador['nick'].strip()
+            tag = jogador['tag'].strip().lstrip('#')
+
+            try:
+                raw_matches = fetch_latest_matches(nick, tag, size=10)
+                if raw_matches:
+                    df_new = process_matches(raw_matches, nick, tag, jogador['id_player'])
+                    update_database(df_new)
+                    sucessos += 1
+                    print(f"[Cron] OK: {nick}#{tag} ({len(df_new)} partidas analisadas)")
+                else:
+                    print(f"[Cron] Sem partidas retornadas para {nick}#{tag}")
+            except Exception as e:
+                print(f"[Cron] Erro ao atualizar {nick}#{tag}: {e}")
+
+            time.sleep(2)  # Respeita o rate limit da HenrikDev sem pressa
+
+        print(f"[Cron] Finalizado: {sucessos}/{len(jogadores)} jogadores atualizados.")
+    finally:
+        cron_lock.release()
 
 def get_player_profile(id_player):
     """Retorna nick, tag, card, elo e RR de um jogador."""

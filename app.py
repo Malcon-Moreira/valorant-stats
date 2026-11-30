@@ -6,6 +6,7 @@ from flask_cors import CORS
 import json, time
 import requests
 from datetime import datetime, timedelta
+import threading
 
 app = Flask(__name__)
 app.config["JWT_SECRET_KEY"] = os.getenv('CHAVE_API')
@@ -103,46 +104,19 @@ def cron_update_all():
     if not senha_cron or cron_token != f"Bearer {senha_cron}":
         return jsonify({"erro": "Acesso negado. Token de Cron inválido."}), 401
 
-    jogadores = get_all_players()
-    sucessos = 0
-    relatorio = []
+    if cron_lock.locked():
+        return jsonify({
+            "status": "em_andamento",
+            "msg": "Uma atualização já está rodando em segundo plano."
+        }), 200
 
-    for jogador in jogadores:
-        nick = jogador['nick'].strip()
-        tag = jogador['tag'].strip().lstrip('#')
-
-        try:
-            raw_matches = fetch_latest_matches(nick, tag)
-            if not raw_matches:
-                relatorio.append({
-                    "jogador": f"{nick}#{tag}",
-                    "status": "ignorado",
-                    "motivo": "API não retornou partidas"
-                })
-            else:
-                df_new = process_matches(raw_matches, nick, tag, jogador['id_player'])
-                update_database(df_new)
-                sucessos += 1
-                relatorio.append({
-                    "jogador": f"{nick}#{tag}",
-                    "status": "atualizado",
-                    "partidas_encontradas": len(df_new)
-                })
-        except Exception as e:
-            print(f"Erro ao atualizar {nick}#{tag}: {e}")
-            relatorio.append({
-                "jogador": f"{nick}#{tag}",
-                "status": "erro",
-                "motivo": str(e)
-            })
-
-        time.sleep(1.5)
+    thread = threading.Thread(target=_executar_atualizacao_em_background, daemon=True)
+    thread.start()
 
     return jsonify({
-        "status": "sucesso",
-        "msg": f"Rotina finalizada. {sucessos} de {len(jogadores)} jogadores atualizados.",
-        "detalhes": relatorio
-    }), 200
+        "status": "iniciado",
+        "msg": "Atualização de todos os jogadores iniciada em segundo plano."
+    }), 202
 
 @app.route('/api/cron/weekly-report', methods=['GET', 'POST'])
 def cron_weekly_report():
@@ -174,14 +148,13 @@ def cron_weekly_report():
 
     # Monta a legenda formatada para o WhatsApp
     linhas = [
-        f"🏆 *RESUMO SEMANAL - VALOSTATS*",
-        f"📅 Período: {periodo_fmt}\n",
-        f"👑 *MVP da Semana:* {hl['mvp']['nick']}#{hl['mvp']['player_tag']} (Rating: {hl['mvp']['rating']} | K/D: {hl['mvp']['kd']})",
-        f"👎 *Lixoso da Semana:* {hl['worst']['nick']}#{hl['worst']['player_tag']} (Rating: {hl['worst']['rating']} | K/D: {hl['worst']['kd']})",
-        f"🔫 *Maior Média de Kills:* {hl['top_kills']['nick']} ({hl['top_kills']['media_kills']} kills/jogo)",
-        f"🎯 *Maior HS%:* {hl['top_hs']['nick']} ({hl['top_hs']['hs_medio']}%)",
-        f"💀 *Quem Mais Morreu:* {hl['most_deaths']['nick']} ({hl['most_deaths']['total_deaths']} mortes)",
-        f"🥇 *Quem Mais Venceu:* {hl['most_wins']['nick']} ({hl['most_wins']['vitorias']} vitórias)\n"
+        f"🏆 *RESUMO SEMANAL - VALOSTATS* ({periodo_fmt})\n",
+        f"👑 *MVP:* {hl['mvp']['nick']} ({hl['mvp']['rating']} pts | K/D {hl['mvp']['kd']})",
+        f"👎 *Fracassado:* {hl['worst']['nick']} ({hl['worst']['rating']} pts | K/D {hl['worst']['kd']})",
+        f"🔫 *Kills/jogo:* {hl['top_kills']['nick']} ({hl['top_kills']['media_kills']})",
+        f"🎯 *HS%:* {hl['top_hs']['nick']} ({hl['top_hs']['hs_medio']}%)",
+        f"💀 *Mais mortes:* {hl['most_deaths']['nick']} ({hl['most_deaths']['total_deaths']})",
+        f"🥇 *Mais vitórias:* {hl['most_wins']['nick']} ({hl['most_wins']['vitorias']})\n"
     ]
 
     if best_class:
@@ -189,14 +162,10 @@ def cron_weekly_report():
         for role in ['Duelist', 'Initiator', 'Controller', 'Sentinel']:
             if role in best_class:
                 p = best_class[role]
-                linhas.append(f"• *{role}:* {p['nick']} (Rating: {p['rating']})")
-        linhas.append("")
+                linhas.append(f"• *{role}:* {p['nick']} ({p['rating']} pts)")
 
-    linhas.append("📊 *Classificação Geral:*")
-    for idx, p in enumerate(ranking, start=1):
-        linhas.append(f"{idx}º *{p['nick']}* — {p['rating']} pts (K/D: {p['kd']} | {p['partidas']} jogos)")
-
-    mensagem = "\n".join(linhas)
+    # Trava de segurança para respeitar o limite de 1024 caracteres do WhatsApp
+    mensagem = "\n".join(linhas)[:1020]
 
     # Gera a imagem do placar em memória
     img_buffer = gerar_imagem_leaderboard(dados, periodo_fmt)
