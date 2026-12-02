@@ -1,20 +1,20 @@
-import requests
-import pandas as pd
 import os
-import bcrypt
-from datetime import datetime, timedelta
-from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
+import time
 import urllib.parse
+from datetime import datetime, timedelta
 import io
 from PIL import Image, ImageDraw, ImageFont
-import threading
+import bcrypt
+import pandas as pd
+import requests
+from dotenv import load_dotenv
+from sqlalchemy import create_engine, text
 
 load_dotenv()
-cron_lock = threading.Lock()
+
 api_key = os.getenv('API_KEY')
 DATABASE_URL = os.getenv('DATABASE')
-engine = create_engine(DATABASE_URL)
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 AGENT_CLASSES = {
     'Jett': 'Duelist', 'Reyna': 'Duelist', 'Raze': 'Duelist', 'Phoenix': 'Duelist', 'Yoru': 'Duelist',
@@ -28,15 +28,26 @@ AGENT_CLASSES = {
 }
 
 
+# ==========================================
+# UTILITÁRIOS DE SEMANA (SEG 00:00 - DOM 23:59 BRT)
+# ==========================================
+
 def get_current_week_start():
-    """Retorna a data da segunda-feira da semana atual (Horário de Brasília UTC-3) no formato YYYY-MM-DD."""
+    """Retorna a segunda-feira da semana atual no horário de Brasília (YYYY-MM-DD)."""
     agora_br = datetime.utcnow() - timedelta(hours=3)
     segunda = agora_br - timedelta(days=agora_br.weekday())
     return segunda.strftime('%Y-%m-%d')
 
 
+def get_week_bounds(week_start=None):
+    """Retorna (inicio_str, fim_str) exatos de uma semana fixa."""
+    ws = week_start or get_current_week_start()
+    inicio_dt = datetime.strptime(ws, '%Y-%m-%d')
+    fim_dt = inicio_dt + timedelta(days=7)
+    return inicio_dt.strftime('%Y-%m-%d 00:00:00'), fim_dt.strftime('%Y-%m-%d 00:00:00'), ws
+
+
 def get_available_weeks(id_player=None):
-    """Retorna todas as segundas-feiras (YYYY-MM-DD) que possuem partidas registradas, da mais recente para a mais antiga."""
     try:
         if id_player:
             query = text("""
@@ -58,20 +69,27 @@ def get_available_weeks(id_player=None):
             rows = conn.execute(query, params).fetchall()
             return [row[0] for row in rows if row[0]]
     except Exception as e:
-        print(f"Erro ao buscar semanas disponíveis: {e}")
+        print(f"[DB] Erro ao buscar semanas disponíveis: {e}")
         return []
 
+
+# ==========================================
+# AUTENTICAÇÃO E PERFIL
+# ==========================================
 
 def registrar_jogador(nick, tag, email, senha):
     hash_senha = bcrypt.hashpw(senha.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
     try:
         with engine.connect() as conn:
-            query = text("INSERT INTO player (nick, player_tag, email, password) VALUES (:n, :t, :e, :p)")
-            conn.execute(query, {"n": nick, "t": tag, "e": email, "p": hash_senha})
+            query = text("""
+                INSERT INTO player (nick, player_tag, email, password, last_updated)
+                VALUES (:n, :t, :e, :p, '2000-01-01 00:00:00')
+            """)
+            conn.execute(query, {"n": nick.strip(), "t": tag.strip().lstrip('#'), "e": email.strip(), "p": hash_senha})
             conn.commit()
         return True
     except Exception as e:
-        print(f"Erro ao registrar: {e}")
+        print(f"[Auth] Erro ao registrar: {e}")
         return False
 
 
@@ -79,113 +97,55 @@ def verificar_login(email, senha_tentativa):
     try:
         with engine.connect() as conn:
             query = text("SELECT id_player, nick, player_tag, password FROM player WHERE email = :e")
-            result = conn.execute(query, {"e": email}).fetchone()
-
+            result = conn.execute(query, {"e": email.strip()}).fetchone()
             if result and bcrypt.checkpw(senha_tentativa.encode('utf-8'), result[3].encode('utf-8')):
                 return {"id_player": result[0], "nick": result[1], "tag": result[2]}
     except Exception as e:
-        print(f"Erro no login: {e}")
+        print(f"[Auth] Erro no login: {e}")
     return None
 
 
-def get_historico_partidas(id_player, week_start=None):
-    """Busca as partidas de um jogador dentro de uma semana fixa (Segunda 00:00 a Domingo 23:59)."""
-    ws = week_start or get_current_week_start()
+def get_all_players():
     try:
-        query = text("""
-            SELECT * FROM stats
-            WHERE id_player = :id
-              AND CAST(date AS TIMESTAMP) >= CAST(:ws AS TIMESTAMP)
-              AND CAST(date AS TIMESTAMP) < CAST(:ws AS TIMESTAMP) + INTERVAL '7 days'
-            ORDER BY date DESC
-        """)
-        df = pd.read_sql(query, engine, params={"id": id_player, "ws": ws})
-        if df.empty:
-            return []
-        df['date'] = df['date'].astype(str)
-        return df.to_dict(orient='records')
+        with engine.connect() as conn:
+            query = text("SELECT id_player, nick, player_tag FROM player ORDER BY id_player ASC")
+            rows = conn.execute(query).fetchall()
+            return [{"id_player": r[0], "nick": r[1].strip(), "tag": r[2].strip().lstrip('#')} for r in rows]
     except Exception as e:
-        print(f"Erro ao ler banco: {e}")
+        print(f"[DB] Erro ao buscar jogadores: {e}")
         return []
 
 
-def fetch_latest_matches(nick, tag):
-    nick_seguro = urllib.parse.quote(nick.strip())
-    tag_segura = urllib.parse.quote(tag.strip().lstrip('#'))
-    url = f"https://api.henrikdev.xyz/valorant/v3/matches/na/{nick_seguro}/{tag_segura}?mode=competitive&size=10"
-
-    headers = {"Authorization": api_key}
-    response = requests.get(url, headers=headers)
-    if response.status_code == 200:
-        return response.json()['data']
-    return []
-
-
-def update_player_profile(id_player, nick, tag, card_url=None):
-    """Atualiza card, elo e RR do jogador na tabela player."""
-    nick_seguro = urllib.parse.quote(nick.strip())
-    tag_segura = urllib.parse.quote(tag.strip().lstrip('#'))
-    headers = {"Authorization": api_key}
-
-    elo, rr = None, None
-    try:
-        mmr_url = f"https://api.henrikdev.xyz/valorant/v1/mmr/na/{nick_seguro}/{tag_segura}"
-        res = requests.get(mmr_url, headers=headers, timeout=15)
-        if res.status_code == 200:
-            data = res.json().get('data', {})
-            elo = data.get('currenttierpatched')
-            rr = data.get('ranking_in_tier', 0)
-    except Exception as e:
-        print(f"Erro ao buscar MMR de {nick}#{tag}: {e}")
-
+def get_players_to_update(limit=2):
+    """Retorna os N jogadores que estão há mais tempo sem atualização."""
     try:
         with engine.connect() as conn:
             query = text("""
-                UPDATE player
-                SET card_url = COALESCE(:card, card_url),
-                    elo = COALESCE(:elo, elo),
-                    rr = COALESCE(:rr, rr)
-                WHERE id_player = :id
+                SELECT id_player, nick, player_tag
+                FROM player
+                ORDER BY COALESCE(last_updated, '2000-01-01 00:00:00') ASC
+                LIMIT :lim
             """)
-            conn.execute(query, {"card": card_url, "elo": elo, "rr": rr, "id": id_player})
+            rows = conn.execute(query, {"lim": limit}).fetchall()
+            return [{"id_player": r[0], "nick": r[1].strip(), "tag": r[2].strip().lstrip('#')} for r in rows]
+    except Exception as e:
+        print(f"[DB] Erro ao buscar fila de atualização: {e}")
+        return []
+
+
+def mark_player_updated(id_player):
+    try:
+        with engine.connect() as conn:
+            conn.execute(
+                text("UPDATE player SET last_updated = NOW() WHERE id_player = :id"),
+                {"id": id_player}
+            )
             conn.commit()
     except Exception as e:
-        print(f"Erro ao atualizar perfil no banco: {e}")
+        print(f"[DB] Erro ao marcar last_updated: {e}")
 
-def _executar_atualizacao_em_background():
-    if not cron_lock.acquire(blocking=False):
-        print("[Cron] Atualização já está em andamento. Ignorando chamada duplicada.")
-        return
-
-    try:
-        jogadores = get_all_players()
-        sucessos = 0
-        print(f"[Cron] Iniciando atualização de {len(jogadores)} jogadores...")
-
-        for jogador in jogadores:
-            nick = jogador['nick'].strip()
-            tag = jogador['tag'].strip().lstrip('#')
-
-            try:
-                raw_matches = fetch_latest_matches(nick, tag, size=10)
-                if raw_matches:
-                    df_new = process_matches(raw_matches, nick, tag, jogador['id_player'])
-                    update_database(df_new)
-                    sucessos += 1
-                    print(f"[Cron] OK: {nick}#{tag} ({len(df_new)} partidas analisadas)")
-                else:
-                    print(f"[Cron] Sem partidas retornadas para {nick}#{tag}")
-            except Exception as e:
-                print(f"[Cron] Erro ao atualizar {nick}#{tag}: {e}")
-
-            time.sleep(2)  # Respeita o rate limit da HenrikDev sem pressa
-
-        print(f"[Cron] Finalizado: {sucessos}/{len(jogadores)} jogadores atualizados.")
-    finally:
-        cron_lock.release()
 
 def get_player_profile(id_player):
-    """Retorna nick, tag, card, elo e RR de um jogador."""
     try:
         with engine.connect() as conn:
             query = text("SELECT id_player, nick, player_tag, card_url, elo, rr FROM player WHERE id_player = :id")
@@ -200,35 +160,113 @@ def get_player_profile(id_player):
                     "rr": row[5] or 0
                 }
     except Exception as e:
-        print(f"Erro ao buscar perfil: {e}")
+        print(f"[DB] Erro ao buscar perfil: {e}")
     return None
 
 
-def process_matches(matches_data, nick, tag, id_player):
-    my_stats = []
+# ==========================================
+# COLETA DE DADOS (HENRIKDEV + UPSERT)
+# ==========================================
+
+def fetch_latest_matches(nick, tag, size=10):
+    nick_seguro = urllib.parse.quote(nick.strip())
+    tag_segura = urllib.parse.quote(tag.strip().lstrip('#'))
+    url = f"https://api.henrikdev.xyz/valorant/v3/matches/na/{nick_seguro}/{tag_segura}?mode=competitive&size={size}"
+    headers = {"Authorization": api_key}
+
+    try:
+        res = requests.get(url, headers=headers, timeout=15)
+        if res.status_code == 200:
+            return res.json().get('data', []), 200
+        return [], res.status_code
+    except Exception as e:
+        print(f"[HenrikDev] Erro de rede em matches ({nick}#{tag}): {e}")
+        return [], 500
+
+
+def update_player_profile(id_player, nick, tag, card_url=None):
+    nick_seguro = urllib.parse.quote(nick.strip())
+    tag_segura = urllib.parse.quote(tag.strip().lstrip('#'))
+    headers = {"Authorization": api_key}
+
+    elo, rr = None, None
+    try:
+        mmr_url = f"https://api.henrikdev.xyz/valorant/v1/mmr/na/{nick_seguro}/{tag_segura}"
+        res = requests.get(mmr_url, headers=headers, timeout=10)
+        if res.status_code == 200:
+            data = res.json().get('data', {})
+            elo = data.get('currenttierpatched')
+            rr = data.get('ranking_in_tier', 0)
+    except Exception as e:
+        print(f"[HenrikDev] Erro ao buscar MMR ({nick}#{tag}): {e}")
+
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("""
+                UPDATE player
+                SET card_url = COALESCE(:card, card_url),
+                    elo = COALESCE(:elo, elo),
+                    rr = COALESCE(:rr, rr)
+                WHERE id_player = :id
+            """), {"card": card_url, "elo": elo, "rr": rr, "id": id_player})
+            conn.commit()
+    except Exception as e:
+        print(f"[DB] Erro ao atualizar perfil: {e}")
+
+
+def sync_matches_for_all_registered(matches_data, all_players_map):
+    """
+    Recebe o JSON de partidas de um jogador e salva as estatísticas de TODOS
+    os jogadores cadastrados que apareceram nessas partidas (Upsert atômico).
+    """
+    if not matches_data:
+        return 0, {}
+
+    registros = []
+    cards_encontrados = {}
 
     for match in matches_data:
-        if match.get('metadata') is None or match.get('players') is None:
+        metadata = match.get('metadata')
+        players_block = match.get('players')
+        teams = match.get('teams')
+        if not metadata or not players_block or not teams:
             continue
 
-        # Converte o timestamp da partida para horário de Brasília (UTC-3)
-        match_start = datetime.utcfromtimestamp(match['metadata']['game_start']) - timedelta(hours=3)
+        match_id = metadata.get('matchid')
+        game_start = metadata.get('game_start')
+        if not match_id or not game_start:
+            continue
 
-        my_player = next((p for p in match['players']['all_players'] if
-                          p['name'].lower().strip() == nick.lower().strip() and p[
-                              'tag'].lower().strip() == tag.lower().strip()), None)
+        # Converte para Horário de Brasília (UTC-3)
+        match_start = datetime.utcfromtimestamp(game_start) - timedelta(hours=3)
+        date_str = match_start.strftime('%Y-%m-%d %H:%M:%S')
+        week_num = match_start.isocalendar()[1]
+        mapa = metadata.get('map', 'Unknown')
 
-        if my_player:
-            agent = my_player['character']
-            headshots = my_player['stats']['headshots']
-            bodyshots = my_player['stats']['bodyshots']
-            legshots = my_player['stats']['legshots']
+        rondas_red = teams.get('red', {}).get('rounds_won', 0)
+        rondas_blue = teams.get('blue', {}).get('rounds_won', 0)
+
+        for p in players_block.get('all_players', []):
+            chave = (p.get('name', '').lower().strip(), p.get('tag', '').lower().strip())
+            if chave not in all_players_map:
+                continue
+
+            id_player = all_players_map[chave]
+
+            # Guarda o card mais recente encontrado para esse jogador
+            if id_player not in cards_encontrados:
+                wide_card = p.get('assets', {}).get('card', {}).get('wide')
+                if wide_card:
+                    cards_encontrados[id_player] = wide_card
+
+            stats_p = p.get('stats', {})
+            headshots = stats_p.get('headshots', 0)
+            bodyshots = stats_p.get('bodyshots', 0)
+            legshots = stats_p.get('legshots', 0)
             total_shots = headshots + bodyshots + legshots
 
-            equipa = my_player['team'].lower()
-            venceu = match['teams'][equipa]['has_won']
-            rondas_red = match['teams']['red']['rounds_won']
-            rondas_blue = match['teams']['blue']['rounds_won']
+            equipa = p.get('team', '').lower()
+            venceu = teams.get(equipa, {}).get('has_won', False)
 
             if venceu:
                 resultado = 'Vitória'
@@ -237,84 +275,112 @@ def process_matches(matches_data, nick, tag, id_player):
             else:
                 resultado = 'Derrota'
 
-            mapa = match['metadata']['map']
+            agent = p.get('character', 'Unknown')
 
-            stats = {
+            registros.append({
                 'id_player': id_player,
-                'match_id': match['metadata']['matchid'],
-                'date': match_start.strftime('%Y-%m-%d %H:%M:%S'),
-                'week': match_start.isocalendar()[1],
+                'match_id': match_id,
+                'date': date_str,
+                'week': week_num,
                 'agent': agent,
                 'class': AGENT_CLASSES.get(agent, 'Unknown'),
-                'kills': my_player['stats']['kills'],
-                'deaths': my_player['stats']['deaths'],
-                'score': my_player['stats']['score'],
-                'headshot_percent': (headshots / total_shots * 100) if total_shots > 0 else 0,
+                'kills': stats_p.get('kills', 0),
+                'deaths': stats_p.get('deaths', 0),
+                'score': stats_p.get('score', 0),
+                'headshot_percent': round((headshots / total_shots * 100), 2) if total_shots > 0 else 0.0,
                 'result': resultado,
                 'map': mapa
-            }
-            my_stats.append(stats)
+            })
 
-    card_url = None
-    for match in matches_data:
-        if match.get('players'):
-            p = next((x for x in match['players']['all_players']
-                      if x['name'].lower().strip() == nick.lower().strip()
-                      and x['tag'].lower().strip() == tag.lower().strip()), None)
-            if p and p.get('assets', {}).get('card', {}).get('wide'):
-                card_url = p['assets']['card']['wide']
-                break
+    if not registros:
+        return 0, cards_encontrados
 
-    update_player_profile(id_player, nick, tag, card_url)
+    inseridos = 0
+    upsert_sql = text("""
+        INSERT INTO stats (
+            id_player, date, week, agent, kills, deaths, score,
+            headshot_percent, class, match_id, result, map
+        )
+        VALUES (
+            :id_player, :date, :week, :agent, :kills, :deaths, :score,
+            :headshot_percent, :class, :match_id, :result, :map
+        )
+        ON CONFLICT (id_player, match_id) DO NOTHING
+    """)
 
-    return pd.DataFrame(my_stats)
+    with engine.connect() as conn:
+        for reg in registros:
+            res = conn.execute(upsert_sql, reg)
+            if res.rowcount > 0:
+                inseridos += 1
+        conn.commit()
+
+    return inseridos, cards_encontrados
 
 
-def get_all_players():
+# ==========================================
+# CONSULTAS DO DASHBOARD E LEADERBOARD
+# ==========================================
+
+def get_historico_partidas(id_player, week_start=None):
+    inicio, fim, _ = get_week_bounds(week_start)
     try:
-        with engine.connect() as conn:
-            query = text("SELECT id_player, nick, player_tag FROM player")
-            result = conn.execute(query).fetchall()
-            return [{"id_player": row[0], "nick": row[1], "tag": row[2]} for row in result]
+        query = text("""
+            SELECT * FROM stats
+            WHERE id_player = :id
+              AND CAST(date AS TIMESTAMP) >= CAST(:inicio AS TIMESTAMP)
+              AND CAST(date AS TIMESTAMP) < CAST(:fim AS TIMESTAMP)
+            ORDER BY CAST(date AS TIMESTAMP) DESC
+        """)
+        df = pd.read_sql(query, engine, params={"id": id_player, "inicio": inicio, "fim": fim})
+        if df.empty:
+            return []
+        df['date'] = df['date'].astype(str)
+        return df.to_dict(orient='records')
     except Exception as e:
-        print(f"Erro ao buscar jogadores para o Cron: {e}")
+        print(f"[DB] Erro ao ler histórico: {e}")
         return []
 
 
-def update_database(new_df):
-    if new_df.empty:
-        return
-    new_df['headshot_percent'] = new_df['headshot_percent'].round(2)
-    id_player = int(new_df['id_player'].iloc[0])
+def _calcular_rating(df):
+    """Fórmula unificada de Rating (prioriza K/D, Score e volume de partidas)."""
+    df['kd'] = df.apply(
+        lambda r: round(r['total_kills'] / r['total_deaths'], 2) if r['total_deaths'] > 0 else float(r['total_kills']),
+        axis=1
+    )
+    df['media_kills'] = df['media_kills'].round(1)
+    df['score_medio'] = df['score_medio'].round(0).astype(int)
+    df['hs_medio'] = df['hs_medio'].round(1)
+    df['win_rate'] = ((df['vitorias'] / df['partidas']) * 100).round(1)
 
-    try:
-        query = f"SELECT match_id FROM stats WHERE id_player = {id_player}"
-        ids_existentes = pd.read_sql(query, engine)['match_id'].tolist()
-        df_para_salvar = new_df[~new_df['match_id'].isin(ids_existentes)]
-    except Exception:
-        df_para_salvar = new_df
-
-    if df_para_salvar.empty:
-        return
-
-    colunas_db = ['id_player', 'date', 'week', 'agent', 'kills', 'deaths', 'score', 'headshot_percent', 'class', 'match_id', 'result', 'map']
-    df_final = df_para_salvar[colunas_db].copy()
-    try:
-        df_final.to_sql('stats', engine, if_exists='append', index=False)
-    except Exception as e:
-        print(f"Erro ao salvar: {e}")
-        raise e
+    df['rating'] = (
+        (df['kd'] * 45) +
+        (df['score_medio'] * 0.015) +
+        (df['partidas'] * 1.5) +
+        (df['hs_medio'] * 0.2) +
+        (df['media_kills'] * 0.8)
+    ).round(1)
+    return df
 
 
 def get_leaderboard(week_start=None):
-    ws = week_start or get_current_week_start()
-    available_weeks = get_available_weeks()
+    inicio, fim, ws = get_week_bounds(week_start)
     current_week = get_current_week_start()
+    available_weeks = get_available_weeks()
+
+    base_empty = {
+        "week_start": ws,
+        "current_week": current_week,
+        "available_weeks": available_weeks,
+        "highlights": None,
+        "best_by_class": {},
+        "ranking": []
+    }
 
     try:
-        query = text("""
+        query_geral = text("""
             SELECT p.id_player, p.nick, p.player_tag,
-                   COUNT(s.match_id) as partidas,
+                   COUNT(DISTINCT s.match_id) as partidas,
                    SUM(s.kills) as total_kills,
                    AVG(s.kills) as media_kills,
                    SUM(s.deaths) as total_deaths,
@@ -323,39 +389,16 @@ def get_leaderboard(week_start=None):
                    SUM(CASE WHEN s.result = 'Vitória' THEN 1 ELSE 0 END) as vitorias
             FROM player p
             JOIN stats s ON p.id_player = s.id_player
-            WHERE CAST(s.date AS TIMESTAMP) >= CAST(:ws AS TIMESTAMP)
-              AND CAST(s.date AS TIMESTAMP) < CAST(:ws AS TIMESTAMP) + INTERVAL '7 days'
+            WHERE CAST(s.date AS TIMESTAMP) >= CAST(:inicio AS TIMESTAMP)
+              AND CAST(s.date AS TIMESTAMP) < CAST(:fim AS TIMESTAMP)
             GROUP BY p.id_player, p.nick, p.player_tag
         """)
-        df = pd.read_sql(query, engine, params={"ws": ws})
+        df = pd.read_sql(query_geral, engine, params={"inicio": inicio, "fim": fim})
         if df.empty:
-            return {
-                "week_start": ws,
-                "current_week": current_week,
-                "available_weeks": available_weeks,
-                "highlights": None,
-                "best_by_class": {},
-                "ranking": []
-            }
+            return base_empty
 
-        df['kd'] = df.apply(
-            lambda r: round(r['total_kills'] / r['total_deaths'], 2) if r['total_deaths'] > 0 else float(r['total_kills']),
-            axis=1
-        )
-        df['media_kills'] = df['media_kills'].round(1)
-        df['score_medio'] = df['score_medio'].round(0).astype(int)
-        df['hs_medio'] = df['hs_medio'].round(1)
-        df['win_rate'] = ((df['vitorias'] / df['partidas']) * 100).round(1)
-
-        df['rating'] = (
-            (df['kd'] * 45) +
-            (df['score_medio'] * 0.015) +
-            (df['partidas'] * 1.5) +
-            (df['hs_medio'] * 0.2) +
-            (df['media_kills'] * 0.8)
-        ).round(1)
-
-        df = df.sort_values(by='rating', ascending=False)
+        df = _calcular_rating(df)
+        df = df.sort_values(by=['rating', 'kd', 'score_medio'], ascending=False)
 
         highlights = {
             "mvp": df.loc[df['rating'].idxmax()].to_dict(),
@@ -366,9 +409,9 @@ def get_leaderboard(week_start=None):
             "most_wins": df.loc[df['vitorias'].idxmax()].to_dict(),
         }
 
-        class_query = text("""
+        query_classe = text("""
             SELECT p.id_player, p.nick, p.player_tag, s.class,
-                   COUNT(s.match_id) as partidas,
+                   COUNT(DISTINCT s.match_id) as partidas,
                    SUM(s.kills) as total_kills,
                    AVG(s.kills) as media_kills,
                    SUM(s.deaths) as total_deaths,
@@ -377,30 +420,16 @@ def get_leaderboard(week_start=None):
                    SUM(CASE WHEN s.result = 'Vitória' THEN 1 ELSE 0 END) as vitorias
             FROM player p
             JOIN stats s ON p.id_player = s.id_player
-            WHERE CAST(s.date AS TIMESTAMP) >= CAST(:ws AS TIMESTAMP)
-              AND CAST(s.date AS TIMESTAMP) < CAST(:ws AS TIMESTAMP) + INTERVAL '7 days'
+            WHERE CAST(s.date AS TIMESTAMP) >= CAST(:inicio AS TIMESTAMP)
+              AND CAST(s.date AS TIMESTAMP) < CAST(:fim AS TIMESTAMP)
               AND s.class IN ('Duelist', 'Initiator', 'Controller', 'Sentinel')
             GROUP BY p.id_player, p.nick, p.player_tag, s.class
         """)
-        df_class = pd.read_sql(class_query, engine, params={"ws": ws})
+        df_class = pd.read_sql(query_classe, engine, params={"inicio": inicio, "fim": fim})
         best_by_class = {}
 
         if not df_class.empty:
-            df_class['kd'] = df_class.apply(
-                lambda r: round(r['total_kills'] / r['total_deaths'], 2) if r['total_deaths'] > 0 else float(r['total_kills']),
-                axis=1
-            )
-            df_class['media_kills'] = df_class['media_kills'].round(1)
-            df_class['win_rate'] = ((df_class['vitorias'] / df_class['partidas']) * 100).round(1)
-
-            df_class['rating'] = (
-                (df_class['kd'] * 45) +
-                (df_class['score_medio'] * 0.015) +
-                (df_class['partidas'] * 1.5) +
-                (df_class['hs_medio'] * 0.2) +
-                (df_class['media_kills'] * 0.8)
-            ).round(1)
-
+            df_class = _calcular_rating(df_class)
             for role in ['Duelist', 'Initiator', 'Controller', 'Sentinel']:
                 sub = df_class[df_class['class'] == role]
                 if not sub.empty:
@@ -415,16 +444,8 @@ def get_leaderboard(week_start=None):
             "ranking": df.to_dict(orient='records')
         }
     except Exception as e:
-        print(f"Erro ao gerar leaderboard: {e}")
-        return {
-            "week_start": ws,
-            "current_week": current_week,
-            "available_weeks": available_weeks,
-            "highlights": None,
-            "best_by_class": {},
-            "ranking": []
-        }
-
+        print(f"[Leaderboard] Erro ao gerar ranking: {e}")
+        return base_empty
 
 def _get_font(size, bold=False):
     caminhos = [

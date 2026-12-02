@@ -1,13 +1,12 @@
 import os
-from flask import Flask, jsonify, request
-from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity
-from models import *
-from flask_cors import CORS
-import json, time
+import json
+import time
 import requests
 from datetime import datetime, timedelta
-import threading
-from models import _executar_atualizacao_em_background
+from flask import Flask, jsonify, request
+from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity
+from flask_cors import CORS
+from models import *
 
 app = Flask(__name__)
 app.config["JWT_SECRET_KEY"] = os.getenv('CHAVE_API')
@@ -48,13 +47,7 @@ def listar_partidas():
     week = request.args.get('week')
     current_week = get_current_week_start()
 
-    # Só busca na API externa se estiver carregando a semana atual
-    if not week or week == current_week:
-        raw_matches = fetch_latest_matches(user['nick'], user['tag'])
-        if raw_matches:
-            df_new = process_matches(raw_matches, user['nick'], user['tag'], user['id_player'])
-            update_database(df_new)
-
+    # Lê direto do Neon (o Cron mantém os dados atualizados sem estourar rate limit)
     partidas = get_historico_partidas(user['id_player'], week)
     profile = get_player_profile(user['id_player'])
     available_weeks = get_available_weeks(user['id_player'])
@@ -105,19 +98,50 @@ def cron_update_all():
     if not senha_cron or cron_token != f"Bearer {senha_cron}":
         return jsonify({"erro": "Acesso negado. Token de Cron inválido."}), 401
 
-    if cron_lock.locked():
-        return jsonify({
-            "status": "em_andamento",
-            "msg": "Uma atualização já está rodando em segundo plano."
-        }), 200
+    # Mapa de todos os jogadores cadastrados para extração compartilhada
+    todos_jogadores = get_all_players()
+    players_map = {(j['nick'].lower(), j['tag'].lower()): j['id_player'] for j in todos_jogadores}
 
-    thread = threading.Thread(target=_executar_atualizacao_em_background, daemon=True)
-    thread.start()
+    # Pega apenas os 2 jogadores há mais tempo sem atualização (nunca dá timeout)
+    fila = get_players_to_update(limit=2)
+    relatorio = []
+
+    for jogador in fila:
+        nick = jogador['nick']
+        tag = jogador['tag']
+        id_p = jogador['id_player']
+
+        matches_data, status_code = fetch_latest_matches(nick, tag, size=10)
+
+        if status_code == 429:
+            relatorio.append({"jogador": f"{nick}#{tag}", "status": "rate_limit_429"})
+            break
+
+        if status_code == 200 and matches_data:
+            novas, cards = sync_matches_for_all_registered(matches_data, players_map)
+            update_player_profile(id_p, nick, tag, cards.get(id_p))
+            mark_player_updated(id_p)
+            relatorio.append({
+                "jogador": f"{nick}#{tag}",
+                "status": "atualizado",
+                "novas_linhas_salvas": novas
+            })
+        else:
+            mark_player_updated(id_p)
+            relatorio.append({
+                "jogador": f"{nick}#{tag}",
+                "status": "sem_dados",
+                "http_status": status_code
+            })
+
+        time.sleep(1.5)
 
     return jsonify({
-        "status": "iniciado",
-        "msg": "Atualização de todos os jogadores iniciada em segundo plano."
-    }), 202
+        "status": "sucesso",
+        "processados": len(relatorio),
+        "detalhes": relatorio
+    }), 200
+
 
 @app.route('/api/cron/weekly-report', methods=['GET', 'POST'])
 def cron_weekly_report():
@@ -127,7 +151,6 @@ def cron_weekly_report():
     if not senha_cron or cron_token != f"Bearer {senha_cron}":
         return jsonify({"erro": "Acesso negado. Token de Cron inválido."}), 401
 
-    # Calcula a segunda-feira da semana que acabou de encerrar
     segunda_atual = datetime.strptime(get_current_week_start(), '%Y-%m-%d')
     segunda_passada_dt = segunda_atual - timedelta(days=7)
     domingo_passado_dt = segunda_atual - timedelta(days=1)
@@ -145,9 +168,7 @@ def cron_weekly_report():
 
     hl = dados['highlights']
     best_class = dados.get('best_by_class', {})
-    ranking = dados['ranking']
 
-    # Monta a legenda formatada para o WhatsApp
     linhas = [
         f"🏆 *RESUMO SEMANAL - VALOSTATS* ({periodo_fmt})\n",
         f"👑 *MVP:* {hl['mvp']['nick']} ({hl['mvp']['rating']} pts | K/D {hl['mvp']['kd']})",
@@ -165,13 +186,9 @@ def cron_weekly_report():
                 p = best_class[role]
                 linhas.append(f"• *{role}:* {p['nick']} ({p['rating']} pts)")
 
-    # Trava de segurança para respeitar o limite de 1024 caracteres do WhatsApp
     mensagem = "\n".join(linhas)[:1020]
-
-    # Gera a imagem do placar em memória
     img_buffer = gerar_imagem_leaderboard(dados, periodo_fmt)
 
-    # Disparo da imagem + legenda para a Green-API
     media_url = os.getenv('GREEN_API_MEDIA_URL') or os.getenv('GREEN_API_URL')
     id_instance = os.getenv('GREEN_API_ID')
     api_token = os.getenv('GREEN_API_TOKEN')
@@ -196,6 +213,7 @@ def cron_weekly_report():
         return jsonify({"status": "erro", "detalhe": res.text}), res.status_code
     except Exception as e:
         return jsonify({"status": "erro", "motivo": str(e)}), 500
+
 
 if __name__ == '__main__':
     app.run(debug=True, port=5000)
