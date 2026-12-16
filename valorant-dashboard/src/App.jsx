@@ -3,8 +3,8 @@ import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Auth from './pages/Auth';
 import {
   Crosshair, Target, Trophy, Swords,
-  Calendar, User, Users, Filter, History
-} from 'lucide-react';
+  Calendar, User, Users, Filter, History, Activity
+}
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
   Tooltip, Legend, ResponsiveContainer
