@@ -1022,7 +1022,7 @@ function ValorantDashboard() {
                   <div className="bg-[#1f2326] border-t-4 border-t-red-500 rounded-b-xl p-6 shadow-lg">
                     <div className="flex justify-between items-start">
                       <div>
-                        <p className="text-red-400 text-xs font-bold uppercase tracking-wider">Menor Rating</p>
+                        <p className="text-red-400 text-xs font-bold uppercase tracking-wider">Fudido da Semana</p>
                         <button
                           onClick={() => handleViewPlayer(leaderboard.highlights.worst.id_player)}
                           className="text-2xl font-bold text-white mt-1 hover:text-[#ff4655] transition-colors text-left"
