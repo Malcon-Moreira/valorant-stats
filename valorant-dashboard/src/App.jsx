@@ -2,7 +2,7 @@ import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Auth from './pages/Auth';
 import {
-  Crosshair, Target, Trophy, Swords,
+  Crosshair, Target, Trophy, Swords, Crown,
   Calendar, User, Users, Filter, History, Activity
 } from 'lucide-react';
 import {
