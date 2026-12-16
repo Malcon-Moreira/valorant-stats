@@ -1145,36 +1145,38 @@ function ValorantDashboard() {
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
-                        <tr className="bg-[#161a1d] text-slate-400 text-sm uppercase tracking-wider">
-                          <th className="p-4 font-medium">#</th>
-                          <th className="p-4 font-medium">Jogador</th>
-                          <th className="p-4 font-medium text-center">Partidas</th>
-                          <th className="p-4 font-medium text-center">K/D</th>
-                          <th className="p-4 font-medium text-center">Win Rate</th>
-                          <th className="p-4 font-medium text-center">HS %</th>
-                          <th className="p-4 font-medium text-right">Rating</th>
-                        </tr>
+                      <tr className="bg-[#161a1d] text-slate-400 text-sm uppercase tracking-wider">
+                        <th className="p-4 font-medium">#</th>
+                        <th className="p-4 font-medium">Jogador</th>
+                        <th className="p-4 font-medium text-center">Partidas</th>
+                        <th className="p-4 font-medium text-center">Vitórias</th>
+                        <th className="p-4 font-medium text-center">K/D</th>
+                        <th className="p-4 font-medium text-center">Win Rate</th>
+                        <th className="p-4 font-medium text-center">HS %</th>
+                        <th className="p-4 font-medium text-right">Rating</th>
+                      </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-800/50 text-sm">
-                        {(leaderboard.ranking || []).map((row, idx) => (
+                      {(leaderboard.ranking || []).map((row, idx) => (
                           <tr key={row.id_player} className="hover:bg-slate-800/30 transition-colors">
                             <td className="p-4 font-bold text-slate-300">#{idx + 1}</td>
                             <td className="p-4">
                               <button
-                                onClick={() => handleViewPlayer(row.id_player)}
-                                className="font-bold text-white hover:text-[#ff4655] transition-colors"
+                                  onClick={() => handleViewPlayer(row.id_player)}
+                                  className="font-bold text-white hover:text-[#ff4655] transition-colors"
                               >
                                 {row.nick}
                                 <span className="text-slate-500 font-normal">#{row.player_tag}</span>
                               </button>
                             </td>
                             <td className="p-4 text-center text-slate-300">{row.partidas}</td>
+                            <td className="p-4 text-center font-semibold text-emerald-400">{row.vitorias ?? 0}</td>
                             <td className="p-4 text-center font-bold text-white">{row.kd}</td>
                             <td className="p-4 text-center text-slate-300">{row.win_rate}%</td>
                             <td className="p-4 text-center text-slate-300">{row.hs_medio}%</td>
                             <td className="p-4 text-right font-bold text-[#ff4655]">{row.rating}</td>
                           </tr>
-                        ))}
+                      ))}
                       </tbody>
                     </table>
                   </div>
