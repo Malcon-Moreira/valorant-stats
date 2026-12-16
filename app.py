@@ -16,7 +16,10 @@ CORS(app)
 
 @app.route("/register", methods=["POST"])
 def register():
-    data = request.json
+    data = request.json or {}
+    if not all(k in data for k in ('nick', 'tag', 'email', 'password')):
+        return jsonify({"msg": "Campos obrigatórios: nick, tag, email, password."}), 400
+
     sucesso = registrar_jogador(data['nick'], data['tag'], data['email'], data['password'])
     if sucesso:
         return jsonify({"msg": "Usuário criado com sucesso!"}), 201
@@ -25,17 +28,24 @@ def register():
 
 @app.route("/login", methods=["POST"])
 def login():
-    email = request.json.get("email", None)
-    password = request.json.get("password", None)
+    data = request.json or {}
+    email = data.get("email", None)
+    password = data.get("password", None)
 
     user = verificar_login(email, password)
     if not user:
         return jsonify({"msg": "Email ou senha incorretos"}), 401
 
+    # Atualiza as partidas do usuário e dos amigos cadastrados que jogaram com ele
+    sync_info = sync_player_on_login(user['id_player'], user['nick'], user['tag'])
+
     user_string = json.dumps(user)
     access_token = create_access_token(identity=user_string)
 
-    return jsonify(access_token=access_token)
+    return jsonify(
+        access_token=access_token,
+        sync=sync_info
+    )
 
 
 @app.route('/api/matches', methods=['GET'])
@@ -47,7 +57,7 @@ def listar_partidas():
     week = request.args.get('week')
     current_week = get_current_week_start()
 
-    # Lê direto do Neon (o Cron mantém os dados atualizados sem estourar rate limit)
+    # Lê direto do Neon (o Cron e o login mantêm as partidas atualizadas)
     partidas = get_historico_partidas(user['id_player'], week)
     profile = get_player_profile(user['id_player'])
     available_weeks = get_available_weeks(user['id_player'])
@@ -85,8 +95,10 @@ def ver_perfil_jogador(id_player):
 @app.route('/api/leaderboard', methods=['GET'])
 @jwt_required()
 def listar_leaderboard():
+    period = request.args.get('period', 'week')
     week = request.args.get('week')
-    ranking = get_leaderboard(week)
+    month = request.args.get('month')
+    ranking = get_leaderboard(week_start=week, period=period, month_start=month)
     return jsonify(ranking)
 
 
@@ -158,7 +170,7 @@ def cron_weekly_report():
     semana_passada_str = segunda_passada_dt.strftime('%Y-%m-%d')
     periodo_fmt = f"{segunda_passada_dt.strftime('%d/%m')} a {domingo_passado_dt.strftime('%d/%m')}"
 
-    dados = get_leaderboard(semana_passada_str)
+    dados = get_leaderboard(week_start=semana_passada_str, period='week')
 
     if not dados.get('highlights') or not dados.get('ranking'):
         return jsonify({

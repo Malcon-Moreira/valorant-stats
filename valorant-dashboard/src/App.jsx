@@ -1,10 +1,9 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Auth from './pages/Auth';
 import {
   Crosshair, Target, Trophy, Swords,
-  Calendar, User, Map, Activity, Users, Filter,
-  Crown, Skull, ThumbsDown, History
+  Calendar, User, Users, Filter, History
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
@@ -16,7 +15,9 @@ const PrivateRoute = ({ children }) => {
   return token ? children : <Navigate to="/" />;
 };
 
-// Formata "2026-11-23" para "23/11 a 29/11" (Segunda a Domingo)
+const VALORANT_API_CACHE_KEY = 'valostats_valorant_api_v1';
+const VALORANT_API_TTL_MS = 24 * 60 * 60 * 1000;
+
 const formatWeekRange = (weekStartStr) => {
   if (!weekStartStr) return '';
   const start = new Date(`${weekStartStr}T12:00:00`);
@@ -25,6 +26,182 @@ const formatWeekRange = (weekStartStr) => {
   const fmt = (d) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
   return `${fmt(start)} a ${fmt(end)}`;
 };
+
+const formatMonthLabel = (monthStartStr) => {
+  if (!monthStartStr) return '';
+  const [year, month] = monthStartStr.split('-');
+  const d = new Date(Number(year), Number(month) - 1, 1);
+  return d.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+};
+
+function useValorantAssets() {
+  const [assets, setAssets] = useState({
+    agents: {},
+    roles: {},
+    maps: {},
+    tiers: {}
+  });
+
+  useEffect(() => {
+    let active = true;
+
+    const buildAssets = (agentsJson, mapsJson, tiersJson) => {
+      const agents = {};
+      const roles = {};
+      const maps = {};
+      const tiers = {};
+
+      (agentsJson?.data || []).forEach((ag) => {
+        if (!ag?.displayName) return;
+        const key = ag.displayName.toLowerCase().trim();
+        agents[key] = {
+          name: ag.displayName,
+          icon: ag.displayIcon || ag.bustPortrait || null,
+          roleName: ag.role?.displayName || null,
+          roleIcon: ag.role?.displayIcon || null
+        };
+        if (ag.role?.displayName && ag.role?.displayIcon) {
+          roles[ag.role.displayName.toLowerCase().trim()] = {
+            name: ag.role.displayName,
+            icon: ag.role.displayIcon
+          };
+        }
+      });
+
+      (mapsJson?.data || []).forEach((mp) => {
+        if (!mp?.displayName) return;
+        const key = mp.displayName.toLowerCase().trim();
+        maps[key] = {
+          name: mp.displayName,
+          icon: mp.listViewIcon || mp.splash || null
+        };
+      });
+
+      const sets = tiersJson?.data || [];
+      const latestSet = sets[sets.length - 1];
+      (latestSet?.tiers || []).forEach((t) => {
+        const icon = t?.smallIcon || t?.largeIcon || null;
+        if (typeof t?.tier === 'number') {
+          tiers[String(t.tier)] = { name: t.tierName || '', icon };
+        }
+        if (t?.tierName) {
+          tiers[t.tierName.toLowerCase().trim()] = { name: t.tierName, icon };
+        }
+      });
+
+      return { agents, roles, maps, tiers };
+    };
+
+    try {
+      const raw = sessionStorage.getItem(VALORANT_API_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.ts && Date.now() - parsed.ts < VALORANT_API_TTL_MS && parsed?.data) {
+          if (active) setAssets(parsed.data);
+          return () => { active = false; };
+        }
+      }
+    } catch (_) {
+      // Ignora erro de acesso ao sessionStorage
+    }
+
+    Promise.all([
+      fetch('https://valorant-api.com/v1/agents?isPlayableCharacter=true&language=en-US').then(r => r.ok ? r.json() : null),
+      fetch('https://valorant-api.com/v1/maps?language=en-US').then(r => r.ok ? r.json() : null),
+      fetch('https://valorant-api.com/v1/competitivetiers?language=en-US').then(r => r.ok ? r.json() : null)
+    ])
+      .then(([agentsJson, mapsJson, tiersJson]) => {
+        if (!active) return;
+        const built = buildAssets(agentsJson, mapsJson, tiersJson);
+        setAssets(built);
+        try {
+          sessionStorage.setItem(VALORANT_API_CACHE_KEY, JSON.stringify({ ts: Date.now(), data: built }));
+        } catch (_) {
+          // Ignora limite de quota do sessionStorage
+        }
+      })
+      .catch((err) => {
+        console.error('[Valorant-API] Erro ao carregar assets:', err);
+      });
+
+    return () => { active = false; };
+  }, []);
+
+  return assets;
+}
+
+function AgentVisual({ name, assets, sizeClass = 'w-6 h-6', showLabel = true }) {
+  const item = assets?.agents?.[String(name || '').toLowerCase().trim()];
+  if (!item?.icon) return <span>{name || '-'}</span>;
+
+  return (
+    <span className="inline-flex items-center gap-2" title={item.name}>
+      <img
+        src={item.icon}
+        alt={item.name}
+        className={`${sizeClass} rounded-full object-cover border border-slate-700 bg-slate-900 shrink-0`}
+      />
+      {showLabel && <span>{item.name}</span>}
+    </span>
+  );
+}
+
+function RoleVisual({ role, assets, sizeClass = 'w-4 h-4', showLabel = true }) {
+  const item = assets?.roles?.[String(role || '').toLowerCase().trim()];
+  if (!item?.icon) return <span>{role || '-'}</span>;
+
+  return (
+    <span className="inline-flex items-center gap-1.5" title={item.name}>
+      <img
+        src={item.icon}
+        alt={item.name}
+        className={`${sizeClass} object-contain shrink-0`}
+      />
+      {showLabel && <span>{item.name}</span>}
+    </span>
+  );
+}
+
+function MapVisual({ name, assets, imgClass = 'w-14 h-8', showLabel = true }) {
+  const item = assets?.maps?.[String(name || '').toLowerCase().trim()];
+  if (!item?.icon) return <span>{name || '-'}</span>;
+
+  return (
+    <span className="inline-flex items-center gap-2" title={item.name}>
+      <img
+        src={item.icon}
+        alt={item.name}
+        className={`${imgClass} rounded object-cover border border-slate-700 bg-slate-900 shrink-0`}
+      />
+      {showLabel && <span>{item.name}</span>}
+    </span>
+  );
+}
+
+function RankVisual({ rank, assets, sizeClass = 'w-8 h-8' }) {
+  const byTier = rank?.tier !== undefined && rank?.tier !== null
+    ? assets?.tiers?.[String(rank.tier)]
+    : null;
+  const byName = rank?.tier_name
+    ? assets?.tiers?.[String(rank.tier_name).toLowerCase().trim()]
+    : null;
+
+  const iconUrl = rank?.icon_url || byTier?.icon || byName?.icon || null;
+  const label = rank?.tier_name || byTier?.name || byName?.name || 'Unranked';
+
+  if (!iconUrl) {
+    return <span className="text-white font-semibold">{label}</span>;
+  }
+
+  return (
+    <img
+      src={iconUrl}
+      alt={label}
+      title={`${label}${typeof rank?.rr === 'number' ? ` (${rank.rr} RR)` : ''}`}
+      className={`${sizeClass} object-contain shrink-0`}
+    />
+  );
+}
 
 export default function App() {
   return (
@@ -42,6 +219,8 @@ export default function App() {
 }
 
 function ValorantDashboard() {
+  const assets = useValorantAssets();
+
   const [matches, setMatches] = useState([]);
   const [profile, setProfile] = useState(null);
   const [viewingFriend, setViewingFriend] = useState(false);
@@ -52,11 +231,17 @@ function ValorantDashboard() {
   const [personalPastWeeks, setPersonalPastWeeks] = useState([]);
   const [selectedPersonalWeek, setSelectedPersonalWeek] = useState('');
 
-  // Controle de semanas do Leaderboard
+  // Controle de período e semanas/meses do Leaderboard
+  const [leaderboardPeriod, setLeaderboardPeriod] = useState('week');
+  const [selectedMonth, setSelectedMonth] = useState('');
   const [leaderboard, setLeaderboard] = useState({
+    period: 'week',
     week_start: '',
+    month_start: '',
     current_week: '',
+    current_month: '',
     available_weeks: [],
+    available_months: [],
     highlights: null,
     best_by_class: {},
     ranking: []
@@ -82,9 +267,13 @@ function ValorantDashboard() {
     }
 
     setLoading(true);
+    const lbQuery = leaderboardPeriod === 'month'
+      ? `?period=month${selectedMonth ? `&month=${selectedMonth}` : ''}`
+      : `?period=week${globalSubTab === 'past' && selectedGlobalWeek ? `&week=${selectedGlobalWeek}` : ''}`;
+
     Promise.all([
       fetch(`${baseUrl}/api/matches`, { headers: getHeaders() }),
-      fetch(`${baseUrl}/api/leaderboard`, { headers: getHeaders() })
+      fetch(`${baseUrl}/api/leaderboard${lbQuery}`, { headers: getHeaders() })
     ])
       .then(async ([resMatches, resLeaderboard]) => {
         if (!resMatches.ok) throw new Error("Falha na autorização");
@@ -103,6 +292,9 @@ function ValorantDashboard() {
         if (resLeaderboard.ok) {
           const dataLeaderboard = await resLeaderboard.json();
           setLeaderboard(dataLeaderboard);
+          if (dataLeaderboard.current_month && !selectedMonth) {
+            setSelectedMonth(dataLeaderboard.current_month);
+          }
           const pastGlobal = (dataLeaderboard.available_weeks || []).filter(w => w !== dataLeaderboard.current_week);
           setSelectedGlobalWeek(pastGlobal[0] || '');
         }
@@ -118,7 +310,6 @@ function ValorantDashboard() {
     loadMyData();
   }, []);
 
-  // Busca partidas do perfil (próprio ou amigo) para uma semana específica
   const fetchPersonalWeek = async (weekStr, friendId = null) => {
     setLoading(true);
     try {
@@ -143,18 +334,29 @@ function ValorantDashboard() {
     }
   };
 
-  // Busca leaderboard de uma semana específica
-  const fetchGlobalWeek = async (weekStr) => {
+  const fetchLeaderboardData = async ({ period = 'week', weekStr = '', monthStr = '' }) => {
     setLoading(true);
     try {
-      const url = `${baseUrl}/api/leaderboard${weekStr ? `?week=${weekStr}` : ''}`;
-      const res = await fetch(url, { headers: getHeaders() });
+      const params = new URLSearchParams();
+      params.set('period', period);
+      if (period === 'month' && monthStr) {
+        params.set('month', monthStr);
+      } else if (period === 'week' && weekStr) {
+        params.set('week', weekStr);
+      }
+
+      const res = await fetch(`${baseUrl}/api/leaderboard?${params.toString()}`, {
+        headers: getHeaders()
+      });
       if (res.ok) {
         const data = await res.json();
         setLeaderboard(data);
+        if (period === 'month' && !monthStr && data.current_month) {
+          setSelectedMonth(data.current_month);
+        }
       }
     } catch (error) {
-      console.error("Erro ao carregar semana do leaderboard:", error);
+      console.error("Erro ao carregar leaderboard:", error);
     } finally {
       setLoading(false);
     }
@@ -176,17 +378,29 @@ function ValorantDashboard() {
     }
   };
 
+  const handleLeaderboardPeriodChange = (nextPeriod) => {
+    setLeaderboardPeriod(nextPeriod);
+    if (nextPeriod === 'month') {
+      const targetMonth = selectedMonth || leaderboard.current_month || '';
+      setSelectedMonth(targetMonth);
+      fetchLeaderboardData({ period: 'month', monthStr: targetMonth });
+    } else {
+      setGlobalSubTab('current');
+      fetchLeaderboardData({ period: 'week' });
+    }
+  };
+
   const handleGlobalSubTabChange = (tab) => {
     setGlobalSubTab(tab);
     const pastGlobal = (leaderboard.available_weeks || []).filter(w => w !== leaderboard.current_week);
     if (tab === 'current') {
-      fetchGlobalWeek(null);
+      fetchLeaderboardData({ period: 'week' });
     } else if (pastGlobal.length > 0) {
       const targetWeek = selectedGlobalWeek && pastGlobal.includes(selectedGlobalWeek)
         ? selectedGlobalWeek
         : pastGlobal[0];
       setSelectedGlobalWeek(targetWeek);
-      fetchGlobalWeek(targetWeek);
+      fetchLeaderboardData({ period: 'week', weekStr: targetWeek });
     }
   };
 
@@ -201,6 +415,15 @@ function ValorantDashboard() {
   const globalPastWeeks = useMemo(() => {
     return (leaderboard.available_weeks || []).filter(w => w !== leaderboard.current_week);
   }, [leaderboard.available_weeks, leaderboard.current_week]);
+
+  const monthOptions = useMemo(() => {
+    const base = leaderboard.available_months || [];
+    const current = leaderboard.current_month;
+    if (current && !base.includes(current)) {
+      return [current, ...base];
+    }
+    return base;
+  }, [leaderboard.available_months, leaderboard.current_month]);
 
   const filteredMatches = useMemo(() => {
     if (roleFilter === 'All') return matches;
@@ -249,7 +472,7 @@ function ValorantDashboard() {
     if (!profile || !filteredMatches.length) return null;
     const wr = parseFloat(extraStats.winRate) / 100;
     const kd = parseFloat(stats.kd);
-    const rr = profile.rr || 0;
+    const rr = profile.rank?.rr ?? 0;
 
     const avgWinRR = Math.min(30, Math.max(14, 20 + (kd - 1) * 5));
     const avgLossRR = Math.min(26, Math.max(12, 18 - (kd - 1) * 4));
@@ -272,11 +495,36 @@ function ValorantDashboard() {
 
   const chartData = useMemo(() => {
     return [...filteredMatches].reverse().map((match, index) => ({
-      name: `P${index + 1} (${match.agent})`,
+      name: `P${index + 1}`,
+      agent: match.agent,
       Kills: match.kills,
       Deaths: match.deaths,
     }));
   }, [filteredMatches]);
+
+  const renderAgentTick = useCallback((props) => {
+    const { x, y, payload } = props;
+    const entry = chartData[payload?.index];
+    const agentKey = String(entry?.agent || '').toLowerCase().trim();
+    const iconUrl = assets?.agents?.[agentKey]?.icon;
+
+    if (!iconUrl) {
+      return (
+        <text x={x} y={y + 14} textAnchor="middle" fill="#a0aec0" fontSize={11}>
+          {payload?.value}
+        </text>
+      );
+    }
+
+    return (
+      <g transform={`translate(${x},${y + 6})`}>
+        <image href={iconUrl} x={-12} y={0} width={24} height={24} />
+        <text x={0} y={36} textAnchor="middle" fill="#a0aec0" fontSize={10}>
+          {payload?.value}
+        </text>
+      </g>
+    );
+  }, [assets, chartData]);
 
   const getClassColor = (agentClass) => {
     switch (agentClass) {
@@ -358,7 +606,6 @@ function ValorantDashboard() {
               </button>
             )}
 
-            {/* Banner do Jogador */}
             {profile && (
               <div className="bg-[#1f2326] rounded-xl border border-slate-800 overflow-hidden shadow-lg flex flex-col md:flex-row items-center justify-between p-6 gap-6">
                 <div className="flex flex-col sm:flex-row items-center gap-5 text-center sm:text-left">
@@ -374,22 +621,27 @@ function ValorantDashboard() {
                       {profile.nick}
                       <span className="text-slate-500 text-lg font-normal">#{profile.tag}</span>
                     </h2>
-                    <p className="text-slate-400 text-sm mt-1">
-                      Elo atual: <span className="text-white font-semibold">{profile.elo}</span> •{' '}
-                      <span className="text-[#ff4655] font-bold">{profile.rr} RR</span>
-                    </p>
+                    <div className="flex items-center justify-center sm:justify-start gap-2.5 mt-2">
+                      <RankVisual rank={profile.rank} assets={assets} sizeClass="w-8 h-8" />
+                      <span className="text-[#ff4655] font-bold text-sm">
+                        {profile.rank?.rr ?? 0} RR
+                      </span>
+                    </div>
                   </div>
                 </div>
 
                 {eloProjection && personalSubTab === 'current' && (
-                  <div className={`px-4 py-3 rounded-lg border text-center md:text-right ${
+                  <div className={`px-4 py-3 rounded-lg border text-center md:text-right flex items-center gap-3 ${
                     eloProjection.status === 'up'
                       ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
                       : 'bg-red-500/10 border-red-500/30 text-red-400'
                   }`}>
-                    <p className="text-xs uppercase font-bold tracking-wider">Projeção de Elo</p>
-                    <p className="text-base font-bold text-white mt-0.5">{eloProjection.text}</p>
-                    <p className="text-xs opacity-80">{eloProjection.detail}</p>
+                    <RankVisual rank={profile.rank} assets={assets} sizeClass="w-9 h-9" />
+                    <div>
+                      <p className="text-xs uppercase font-bold tracking-wider">Projeção de Elo</p>
+                      <p className="text-base font-bold text-white mt-0.5">{eloProjection.text}</p>
+                      <p className="text-xs opacity-80">{eloProjection.detail}</p>
+                    </div>
                   </div>
                 )}
               </div>
@@ -464,10 +716,10 @@ function ValorantDashboard() {
                       className="bg-[#1f2326] text-sm font-semibold text-slate-300 outline-none p-1 cursor-pointer"
                     >
                       <option value="All">Todas as Classes</option>
-                      <option value="Duelist">Duelistas</option>
-                      <option value="Initiator">Iniciadores</option>
-                      <option value="Controller">Controladores</option>
-                      <option value="Sentinel">Sentinelas</option>
+                      <option value="Duelist">Duelist</option>
+                      <option value="Initiator">Initiator</option>
+                      <option value="Controller">Controller</option>
+                      <option value="Sentinel">Sentinel</option>
                     </select>
                   </div>
                 </div>
@@ -523,9 +775,9 @@ function ValorantDashboard() {
                         <div className="flex justify-between items-start">
                           <div>
                             <p className="text-slate-400 text-sm font-medium uppercase tracking-wider">Melhor Mapa</p>
-                            <h3 className="text-xl font-bold text-white mt-2 truncate max-w-[120px]" title={extraStats.favoriteMap}>
-                              {extraStats.favoriteMap}
-                            </h3>
+                            <div className="mt-2.5 text-white font-bold">
+                              <MapVisual name={extraStats.favoriteMap} assets={assets} imgClass="w-16 h-10" />
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -538,9 +790,16 @@ function ValorantDashboard() {
                       </h2>
                       <div className="h-80 w-full">
                         <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                          <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 24 }}>
                             <CartesianGrid strokeDasharray="3 3" stroke="#2d3748" vertical={false} />
-                            <XAxis dataKey="name" stroke="#a0aec0" fontSize={12} tickLine={false} axisLine={false} />
+                            <XAxis
+                              dataKey="name"
+                              stroke="#a0aec0"
+                              tick={renderAgentTick}
+                              height={54}
+                              tickLine={false}
+                              axisLine={false}
+                            />
                             <YAxis stroke="#a0aec0" fontSize={12} tickLine={false} axisLine={false} />
                             <Tooltip contentStyle={{ backgroundColor: '#1a202c', borderColor: '#2d3748', borderRadius: '8px', color: '#fff' }} />
                             <Legend />
@@ -583,10 +842,12 @@ function ValorantDashboard() {
                                     <span className="text-slate-300 block">{match.date.split(' ')[0]}</span>
                                     <span className="text-slate-500 text-xs">{match.date.split(' ')[1]}</span>
                                   </td>
-                                  <td className="p-4 text-slate-300 font-medium">{match.map || '-'}</td>
+                                  <td className="p-4 text-slate-300 font-medium">
+                                    <MapVisual name={match.map} assets={assets} imgClass="w-12 h-7" />
+                                  </td>
                                   <td className="p-4">
-                                    <span className={`px-2.5 py-1 text-xs font-semibold rounded-full border ${getClassColor(match.class)}`}>
-                                      {match.agent}
+                                    <span className={`inline-flex items-center px-2.5 py-1 text-xs font-semibold rounded-full border ${getClassColor(match.class)}`}>
+                                      <AgentVisual name={match.agent} assets={assets} sizeClass="w-5 h-5" />
                                     </span>
                                   </td>
                                   <td className="p-4 text-center">
@@ -623,216 +884,252 @@ function ValorantDashboard() {
           </>
         )}
 
-        {/* ABA 2: LEADERBOARD SEMANAL */}
+        {/* ABA 2: LEADERBOARD (SEMANAL E MENSAL) */}
         {activeTab === 'global' && (
           <div className="space-y-8">
             <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
               <div>
                 <h1 className="text-3xl font-bold text-white tracking-wide uppercase flex items-center gap-3">
-                  <Users className="text-[#ff4655]" /> Placar de Líderes Semanal
+                  <Users className="text-[#ff4655]" />
+                  {leaderboardPeriod === 'month' ? 'Placar de Líderes Mensal' : 'Placar de Líderes Semanal'}
                 </h1>
                 <p className="text-slate-400 mt-1">
-                  Período: {formatWeekRange(leaderboard.week_start)} (Seg 00:00 – Dom 23:59) • Clique em um jogador para ver seu perfil.
+                  {leaderboardPeriod === 'month'
+                    ? `Período: ${formatMonthLabel(leaderboard.month_start || selectedMonth)}`
+                    : `Período: ${formatWeekRange(leaderboard.week_start)} (Seg 00:00 – Dom 23:59)`}
+                  {' '}• Clique em um jogador para ver seu perfil.
                 </p>
               </div>
-            </div>
 
-            {/* Sub-abas do Leaderboard: Semana Atual vs Semanas Anteriores */}
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-              <div className="flex items-center gap-2">
+              {/* Alternador Semanal / Mensal */}
+              <div className="flex items-center bg-[#1f2326] p-1 rounded-lg border border-slate-800 w-fit">
                 <button
-                  onClick={() => handleGlobalSubTabChange('current')}
-                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors flex items-center gap-2 ${
-                    globalSubTab === 'current'
-                      ? 'bg-[#ff4655] text-white'
-                      : 'bg-[#1f2326] text-slate-400 hover:text-white border border-slate-800'
+                  onClick={() => handleLeaderboardPeriodChange('week')}
+                  className={`px-4 py-2 rounded-md text-sm font-semibold transition-colors ${
+                    leaderboardPeriod === 'week' ? 'bg-[#ff4655] text-white' : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  <Calendar className="w-4 h-4" />
-                  Semana Atual ({formatWeekRange(leaderboard.current_week)})
+                  Semanal
                 </button>
                 <button
-                  onClick={() => handleGlobalSubTabChange('past')}
-                  className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors flex items-center gap-2 ${
-                    globalSubTab === 'past'
-                      ? 'bg-[#ff4655] text-white'
-                      : 'bg-[#1f2326] text-slate-400 hover:text-white border border-slate-800'
+                  onClick={() => handleLeaderboardPeriodChange('month')}
+                  className={`px-4 py-2 rounded-md text-sm font-semibold transition-colors ${
+                    leaderboardPeriod === 'month' ? 'bg-[#ff4655] text-white' : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  <History className="w-4 h-4" />
-                  Semanas Anteriores
+                  Mensal
                 </button>
               </div>
-
-              {globalSubTab === 'past' && globalPastWeeks.length > 0 && (
-                <select
-                  value={selectedGlobalWeek}
-                  onChange={(e) => {
-                    setSelectedGlobalWeek(e.target.value);
-                    fetchGlobalWeek(e.target.value);
-                  }}
-                  className="bg-[#1f2326] border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-white outline-none cursor-pointer"
-                >
-                  {globalPastWeeks.map((w, idx) => (
-                    <option key={w} value={w}>
-                      {idx === 0 ? `Semana Recém-Encerrada (${formatWeekRange(w)})` : `Semana de ${formatWeekRange(w)}`}
-                    </option>
-                  ))}
-                </select>
-              )}
             </div>
 
-            {globalSubTab === 'past' && globalPastWeeks.length === 0 ? (
+            {leaderboardPeriod === 'month' ? (
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+                <span className="text-sm text-slate-400 font-medium">
+                  Mês selecionado: <strong className="text-white capitalize">{formatMonthLabel(leaderboard.month_start || selectedMonth)}</strong>
+                </span>
+                {monthOptions.length > 0 && (
+                  <select
+                    value={selectedMonth}
+                    onChange={(e) => {
+                      setSelectedMonth(e.target.value);
+                      fetchLeaderboardData({ period: 'month', monthStr: e.target.value });
+                    }}
+                    className="bg-[#1f2326] border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-white outline-none cursor-pointer capitalize"
+                  >
+                    {monthOptions.map((m) => (
+                      <option key={m} value={m}>
+                        {formatMonthLabel(m)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleGlobalSubTabChange('current')}
+                    className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors flex items-center gap-2 ${
+                      globalSubTab === 'current'
+                        ? 'bg-[#ff4655] text-white'
+                        : 'bg-[#1f2326] text-slate-400 hover:text-white border border-slate-800'
+                    }`}
+                  >
+                    <Calendar className="w-4 h-4" />
+                    Semana Atual ({formatWeekRange(leaderboard.current_week)})
+                  </button>
+                  <button
+                    onClick={() => handleGlobalSubTabChange('past')}
+                    className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors flex items-center gap-2 ${
+                      globalSubTab === 'past'
+                        ? 'bg-[#ff4655] text-white'
+                        : 'bg-[#1f2326] text-slate-400 hover:text-white border border-slate-800'
+                    }`}
+                  >
+                    <History className="w-4 h-4" />
+                    Semanas Anteriores
+                  </button>
+                </div>
+
+                {globalSubTab === 'past' && globalPastWeeks.length > 0 && (
+                  <select
+                    value={selectedGlobalWeek}
+                    onChange={(e) => {
+                      setSelectedGlobalWeek(e.target.value);
+                      fetchLeaderboardData({ period: 'week', weekStr: e.target.value });
+                    }}
+                    className="bg-[#1f2326] border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-white outline-none cursor-pointer"
+                  >
+                    {globalPastWeeks.map((w, idx) => (
+                      <option key={w} value={w}>
+                        {idx === 0 ? `Semana Recém-Encerrada (${formatWeekRange(w)})` : `Semana de ${formatWeekRange(w)}`}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+
+            {leaderboardPeriod === 'week' && globalSubTab === 'past' && globalPastWeeks.length === 0 ? (
               <div className="bg-[#1f2326] rounded-xl p-8 border border-slate-800 text-center text-slate-400">
                 Nenhuma semana anterior registrada ainda.
               </div>
             ) : !leaderboard.highlights ? (
               <div className="bg-[#1f2326] rounded-xl p-8 border border-slate-800 text-center text-slate-400">
-                Nenhuma partida registrada nesta semana ainda.
+                Nenhuma partida registrada neste período ainda.
               </div>
             ) : (
               <>
-                {/* 6 Destaques da Semana */}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                   <div className="bg-[#1f2326] border-t-4 border-t-yellow-400 rounded-b-xl p-6 shadow-lg">
                     <div className="flex justify-between items-start">
-                      <div className="min-w-0">
-                        <p className="text-yellow-400 text-xs font-bold uppercase tracking-wider">MVP da Semana</p>
+                      <div>
+                        <p className="text-yellow-400 text-xs font-bold uppercase tracking-wider">MVP</p>
                         <button
                           onClick={() => handleViewPlayer(leaderboard.highlights.mvp.id_player)}
-                          className="text-2xl font-bold text-white mt-1 truncate hover:text-[#ff4655] transition-colors text-left block w-full"
+                          className="text-2xl font-bold text-white mt-1 hover:text-[#ff4655] transition-colors text-left"
                         >
                           {leaderboard.highlights.mvp.nick}
-                          <span className="text-slate-500 text-sm font-normal">#{leaderboard.highlights.mvp.player_tag}</span>
                         </button>
-                        <p className="text-slate-400 text-sm mt-2">
-                          Rating: <span className="text-white font-bold">{leaderboard.highlights.mvp.rating}</span> • K/D: {leaderboard.highlights.mvp.kd}
+                        <p className="text-slate-400 text-sm mt-1">
+                          Rating: <strong className="text-white">{leaderboard.highlights.mvp.rating}</strong> • K/D: <strong className="text-white">{leaderboard.highlights.mvp.kd}</strong>
                         </p>
                       </div>
-                      <Crown className="w-7 h-7 text-yellow-400 shrink-0" />
+                      <Crown className="w-7 h-7 text-yellow-400" />
                     </div>
                   </div>
 
-                  <div className="bg-[#1f2326] border-t-4 border-t-red-600 rounded-b-xl p-6 shadow-lg">
+                  <div className="bg-[#1f2326] border-t-4 border-t-red-500 rounded-b-xl p-6 shadow-lg">
                     <div className="flex justify-between items-start">
-                      <div className="min-w-0">
-                        <p className="text-red-500 text-xs font-bold uppercase tracking-wider">Fracassado da Semana</p>
+                      <div>
+                        <p className="text-red-400 text-xs font-bold uppercase tracking-wider">Menor Rating</p>
                         <button
                           onClick={() => handleViewPlayer(leaderboard.highlights.worst.id_player)}
-                          className="text-2xl font-bold text-white mt-1 truncate hover:text-[#ff4655] transition-colors text-left block w-full"
+                          className="text-2xl font-bold text-white mt-1 hover:text-[#ff4655] transition-colors text-left"
                         >
                           {leaderboard.highlights.worst.nick}
-                          <span className="text-slate-500 text-sm font-normal">#{leaderboard.highlights.worst.player_tag}</span>
                         </button>
-                        <p className="text-slate-400 text-sm mt-2">
-                          Rating: <span className="text-white font-bold">{leaderboard.highlights.worst.rating}</span> • K/D: {leaderboard.highlights.worst.kd}
+                        <p className="text-slate-400 text-sm mt-1">
+                          Rating: <strong className="text-white">{leaderboard.highlights.worst.rating}</strong> • K/D: <strong className="text-white">{leaderboard.highlights.worst.kd}</strong>
                         </p>
                       </div>
-                      <ThumbsDown className="w-7 h-7 text-red-500 shrink-0" />
+                      <ThumbsDown className="w-7 h-7 text-red-400" />
                     </div>
                   </div>
 
                   <div className="bg-[#1f2326] border-t-4 border-t-[#ff4655] rounded-b-xl p-6 shadow-lg">
                     <div className="flex justify-between items-start">
-                      <div className="min-w-0">
-                        <p className="text-[#ff4655] text-xs font-bold uppercase tracking-wider">Maior Média de Kills</p>
+                      <div>
+                        <p className="text-[#ff4655] text-xs font-bold uppercase tracking-wider">Média de Kills</p>
                         <button
                           onClick={() => handleViewPlayer(leaderboard.highlights.top_kills.id_player)}
-                          className="text-2xl font-bold text-white mt-1 truncate hover:text-[#ff4655] transition-colors text-left block w-full"
+                          className="text-2xl font-bold text-white mt-1 hover:text-[#ff4655] transition-colors text-left"
                         >
                           {leaderboard.highlights.top_kills.nick}
-                          <span className="text-slate-500 text-sm font-normal">#{leaderboard.highlights.top_kills.player_tag}</span>
                         </button>
-                        <p className="text-slate-400 text-sm mt-2">
-                          <span className="text-white font-bold">{leaderboard.highlights.top_kills.media_kills}</span> kills / partida
+                        <p className="text-slate-400 text-sm mt-1">
+                          Média: <strong className="text-white">{leaderboard.highlights.top_kills.media_kills}</strong> kills/jogo
                         </p>
                       </div>
-                      <Crosshair className="w-7 h-7 text-[#ff4655] shrink-0" />
-                    </div>
-                  </div>
-
-                  <div className="bg-[#1f2326] border-t-4 border-t-slate-400 rounded-b-xl p-6 shadow-lg">
-                    <div className="flex justify-between items-start">
-                      <div className="min-w-0">
-                        <p className="text-slate-400 text-xs font-bold uppercase tracking-wider">Quem Mais Morreu</p>
-                        <button
-                          onClick={() => handleViewPlayer(leaderboard.highlights.most_deaths.id_player)}
-                          className="text-2xl font-bold text-white mt-1 truncate hover:text-[#ff4655] transition-colors text-left block w-full"
-                        >
-                          {leaderboard.highlights.most_deaths.nick}
-                          <span className="text-slate-500 text-sm font-normal">#{leaderboard.highlights.most_deaths.player_tag}</span>
-                        </button>
-                        <p className="text-slate-400 text-sm mt-2">
-                          <span className="text-white font-bold">{leaderboard.highlights.most_deaths.total_deaths}</span> mortes no total
-                        </p>
-                      </div>
-                      <Skull className="w-7 h-7 text-slate-400 shrink-0" />
-                    </div>
-                  </div>
-
-                  <div className="bg-[#1f2326] border-t-4 border-t-purple-400 rounded-b-xl p-6 shadow-lg">
-                    <div className="flex justify-between items-start">
-                      <div className="min-w-0">
-                        <p className="text-purple-400 text-xs font-bold uppercase tracking-wider">Quem gosta de uma cabeça</p>
-                        <button
-                          onClick={() => handleViewPlayer(leaderboard.highlights.top_hs.id_player)}
-                          className="text-2xl font-bold text-white mt-1 truncate hover:text-[#ff4655] transition-colors text-left block w-full"
-                        >
-                          {leaderboard.highlights.top_hs.nick}
-                          <span className="text-slate-500 text-sm font-normal">#{leaderboard.highlights.top_hs.player_tag}</span>
-                        </button>
-                        <p className="text-slate-400 text-sm mt-2">
-                          <span className="text-white font-bold">{leaderboard.highlights.top_hs.hs_medio}%</span> de headshots
-                        </p>
-                      </div>
-                      <Target className="w-7 h-7 text-purple-400 shrink-0" />
+                      <Crosshair className="w-7 h-7 text-[#ff4655]" />
                     </div>
                   </div>
 
                   <div className="bg-[#1f2326] border-t-4 border-t-emerald-400 rounded-b-xl p-6 shadow-lg">
                     <div className="flex justify-between items-start">
-                      <div className="min-w-0">
-                        <p className="text-emerald-400 text-xs font-bold uppercase tracking-wider">Quem Mais Venceu</p>
+                      <div>
+                        <p className="text-emerald-400 text-xs font-bold uppercase tracking-wider">Headshot %</p>
                         <button
-                          onClick={() => handleViewPlayer(leaderboard.highlights.most_wins.id_player)}
-                          className="text-2xl font-bold text-white mt-1 truncate hover:text-[#ff4655] transition-colors text-left block w-full"
+                          onClick={() => handleViewPlayer(leaderboard.highlights.top_hs.id_player)}
+                          className="text-2xl font-bold text-white mt-1 hover:text-[#ff4655] transition-colors text-left"
                         >
-                          {leaderboard.highlights.most_wins.nick}
-                          <span className="text-slate-500 text-sm font-normal">#{leaderboard.highlights.most_wins.player_tag}</span>
+                          {leaderboard.highlights.top_hs.nick}
                         </button>
-                        <p className="text-slate-400 text-sm mt-2">
-                          <span className="text-white font-bold">{leaderboard.highlights.most_wins.vitorias}</span> vitórias ({leaderboard.highlights.most_wins.win_rate}%)
+                        <p className="text-slate-400 text-sm mt-1">
+                          HS Médio: <strong className="text-white">{leaderboard.highlights.top_hs.hs_medio}%</strong>
                         </p>
                       </div>
-                      <Trophy className="w-7 h-7 text-emerald-400 shrink-0" />
+                      <Target className="w-7 h-7 text-emerald-400" />
+                    </div>
+                  </div>
+
+                  <div className="bg-[#1f2326] border-t-4 border-t-slate-400 rounded-b-xl p-6 shadow-lg">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <p className="text-slate-300 text-xs font-bold uppercase tracking-wider">Mais Mortes</p>
+                        <button
+                          onClick={() => handleViewPlayer(leaderboard.highlights.most_deaths.id_player)}
+                          className="text-2xl font-bold text-white mt-1 hover:text-[#ff4655] transition-colors text-left"
+                        >
+                          {leaderboard.highlights.most_deaths.nick}
+                        </button>
+                        <p className="text-slate-400 text-sm mt-1">
+                          Total: <strong className="text-white">{leaderboard.highlights.most_deaths.total_deaths}</strong> mortes
+                        </p>
+                      </div>
+                      <Skull className="w-7 h-7 text-slate-400" />
+                    </div>
+                  </div>
+
+                  <div className="bg-[#1f2326] border-t-4 border-t-amber-400 rounded-b-xl p-6 shadow-lg">
+                    <div className="flex justify-between items-start">
+                      <div>
+                        <p className="text-amber-400 text-xs font-bold uppercase tracking-wider">Mais Vitórias</p>
+                        <button
+                          onClick={() => handleViewPlayer(leaderboard.highlights.most_wins.id_player)}
+                          className="text-2xl font-bold text-white mt-1 hover:text-[#ff4655] transition-colors text-left"
+                        >
+                          {leaderboard.highlights.most_wins.nick}
+                        </button>
+                        <p className="text-slate-400 text-sm mt-1">
+                          Vitórias: <strong className="text-white">{leaderboard.highlights.most_wins.vitorias}</strong>
+                        </p>
+                      </div>
+                      <Trophy className="w-7 h-7 text-amber-400" />
                     </div>
                   </div>
                 </div>
 
-                {/* Melhores por Classe de Agente */}
                 {leaderboard.best_by_class && Object.keys(leaderboard.best_by_class).length > 0 && (
-                  <div>
-                    <h2 className="text-xl font-bold text-white uppercase tracking-wide mb-4">
-                      Melhores por Classe
-                    </h2>
+                  <div className="bg-[#1f2326] rounded-xl border border-slate-800 p-6 shadow-lg">
+                    <h2 className="text-xl font-bold text-white mb-4">Melhores por Classe</h2>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                       {['Duelist', 'Initiator', 'Controller', 'Sentinel'].map((role) => {
                         const p = leaderboard.best_by_class[role];
                         if (!p) return null;
                         return (
-                          <div key={role} className="bg-[#1f2326] rounded-xl p-5 border border-slate-800 shadow-lg">
-                            <span className={`px-2.5 py-1 text-xs font-semibold rounded-full border ${getClassColor(role)}`}>
-                              {role}
-                            </span>
+                          <div key={role} className="bg-[#161a1d] border border-slate-800 rounded-lg p-4">
+                            <div className="text-xs font-bold text-slate-300 uppercase">
+                              <RoleVisual role={role} assets={assets} sizeClass="w-4 h-4" />
+                            </div>
                             <button
                               onClick={() => handleViewPlayer(p.id_player)}
-                              className="block text-xl font-bold text-white mt-3 hover:text-[#ff4655] transition-colors truncate w-full text-left"
+                              className="text-lg font-bold text-white mt-2 hover:text-[#ff4655] transition-colors block text-left"
                             >
-                              {p.nick}
-                              <span className="text-slate-500 text-xs font-normal">#{p.player_tag}</span>
+                              {p.nick}#{p.player_tag}
                             </button>
-                            <p className="text-slate-400 text-xs mt-1">
-                              Rating: <span className="text-white font-bold">{p.rating}</span> • K/D: {p.kd} ({p.partidas} jogos)
+                            <p className="text-xs text-slate-400 mt-1">
+                              Rating: <strong className="text-[#ff4655]">{p.rating}</strong> • K/D: <strong className="text-white">{p.kd}</strong>
                             </p>
                           </div>
                         );
@@ -841,43 +1138,41 @@ function ValorantDashboard() {
                   </div>
                 )}
 
-                {/* Tabela Geral Ordenada por Rating */}
                 <div className="bg-[#1f2326] rounded-xl shadow-lg border border-slate-800 overflow-hidden">
+                  <div className="p-6 border-b border-slate-800">
+                    <h2 className="text-xl font-bold text-white">Ranking Geral</h2>
+                  </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="bg-[#161a1d] text-slate-400 text-sm uppercase tracking-wider">
-                          <th className="p-4 font-medium w-16 text-center">Rank</th>
+                          <th className="p-4 font-medium">#</th>
                           <th className="p-4 font-medium">Jogador</th>
                           <th className="p-4 font-medium text-center">Partidas</th>
-                          <th className="p-4 font-medium text-center">Vitórias</th>
                           <th className="p-4 font-medium text-center">K/D</th>
-                          <th className="p-4 font-medium text-center">HS%</th>
+                          <th className="p-4 font-medium text-center">Win Rate</th>
+                          <th className="p-4 font-medium text-center">HS %</th>
                           <th className="p-4 font-medium text-right">Rating</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-800/50">
-                        {leaderboard.ranking.map((player, index) => (
-                          <tr key={player.id_player || index} className="hover:bg-slate-800/30 transition-colors">
-                            <td className="p-4 text-center">
-                              <span className={`text-lg font-bold ${index === 0 ? 'text-yellow-400' : index === 1 ? 'text-slate-300' : index === 2 ? 'text-amber-600' : 'text-slate-500'}`}>
-                                #{index + 1}
-                              </span>
-                            </td>
-                            <td className="p-4 font-bold text-white">
+                      <tbody className="divide-y divide-slate-800/50 text-sm">
+                        {(leaderboard.ranking || []).map((row, idx) => (
+                          <tr key={row.id_player} className="hover:bg-slate-800/30 transition-colors">
+                            <td className="p-4 font-bold text-slate-300">#{idx + 1}</td>
+                            <td className="p-4">
                               <button
-                                onClick={() => handleViewPlayer(player.id_player)}
-                                className="hover:text-[#ff4655] transition-colors text-left"
+                                onClick={() => handleViewPlayer(row.id_player)}
+                                className="font-bold text-white hover:text-[#ff4655] transition-colors"
                               >
-                                {player.nick}
-                                <span className="text-slate-500 text-sm font-normal">#{player.player_tag}</span>
+                                {row.nick}
+                                <span className="text-slate-500 font-normal">#{row.player_tag}</span>
                               </button>
                             </td>
-                            <td className="p-4 text-center text-slate-300">{player.partidas}</td>
-                            <td className="p-4 text-center text-emerald-400 font-semibold">{player.vitorias}</td>
-                            <td className="p-4 text-center text-white font-semibold">{player.kd}</td>
-                            <td className="p-4 text-center text-slate-300">{player.hs_medio}%</td>
-                            <td className="p-4 text-right font-bold text-[#ff4655] text-lg">{player.rating}</td>
+                            <td className="p-4 text-center text-slate-300">{row.partidas}</td>
+                            <td className="p-4 text-center font-bold text-white">{row.kd}</td>
+                            <td className="p-4 text-center text-slate-300">{row.win_rate}%</td>
+                            <td className="p-4 text-center text-slate-300">{row.hs_medio}%</td>
+                            <td className="p-4 text-right font-bold text-[#ff4655]">{row.rating}</td>
                           </tr>
                         ))}
                       </tbody>
