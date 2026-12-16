@@ -4,7 +4,7 @@ import Auth from './pages/Auth';
 import {
   Crosshair, Target, Trophy, Swords,
   Calendar, User, Users, Filter, History, Activity
-}
+} from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
   Tooltip, Legend, ResponsiveContainer
