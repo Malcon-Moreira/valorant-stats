@@ -502,7 +502,13 @@ def _calcular_rating(df):
         (df['hs_medio'] * 0.2) +
         (df['media_kills'] * 0.8)
     )
-    df['rating'] = (base_rating * fator_elo_inimigo).round(1)
+    nota = base_rating * fator_elo_inimigo
+
+    # Poucas partidas puxam a nota para a média do grupo (como 5 partidas "medianas" extras)
+    peso_media = 5
+    df['rating'] = (
+        (df['partidas'] * nota + peso_media * nota.mean()) / (df['partidas'] + peso_media)
+    ).round(1)
     return df
 
 
