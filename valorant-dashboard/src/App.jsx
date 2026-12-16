@@ -3,7 +3,7 @@ import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Auth from './pages/Auth';
 import {
   Crosshair, Target, Trophy, Swords, Crown,
-  Calendar, User, Users, Filter, History, Activity, ThumbsDown
+  Calendar, User, Users, Filter, History, Activity, ThumbsDown, Skull
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
