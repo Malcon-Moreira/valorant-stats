@@ -3,7 +3,7 @@ import os
 import time
 import urllib.parse
 from datetime import datetime, timedelta
-
+import traceback
 import bcrypt
 import pandas as pd
 import requests
@@ -454,6 +454,17 @@ def get_historico_partidas(id_player, week_start=None):
 
 def _calcular_rating(df):
     """Fórmula unificada de Rating com K/D, Win Rate, Score, volume e peso pelo elo dos adversários."""
+    for col in ['partidas', 'total_kills', 'total_deaths', 'vitorias']:
+        df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0)
+
+    for col in ['media_kills', 'score_medio', 'hs_medio']:
+        df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0.0)
+
+    df['partidas'] = df['partidas'].astype(int)
+    df['total_kills'] = df['total_kills'].astype(int)
+    df['total_deaths'] = df['total_deaths'].astype(int)
+    df['vitorias'] = df['vitorias'].astype(int)
+
     df['kd'] = df.apply(
         lambda r: round(r['total_kills'] / r['total_deaths'], 2) if r['total_deaths'] > 0 else float(r['total_kills']),
         axis=1
@@ -461,12 +472,15 @@ def _calcular_rating(df):
     df['media_kills'] = df['media_kills'].round(1)
     df['score_medio'] = df['score_medio'].round(0).astype(int)
     df['hs_medio'] = df['hs_medio'].round(1)
-    df['win_rate'] = ((df['vitorias'] / df['partidas']) * 100).round(1)
+    df['win_rate'] = df.apply(
+        lambda r: round((r['vitorias'] / r['partidas']) * 100, 1) if r['partidas'] > 0 else 0.0,
+        axis=1
+    )
 
     if 'enemy_avg_medio' in df.columns:
         avg_enemy = pd.to_numeric(df['enemy_avg_medio'], errors='coerce').fillna(12.0)
     else:
-        avg_enemy = 12.0
+        avg_enemy = pd.Series([12.0] * len(df), index=df.index)
 
     df['enemy_avg_medio'] = avg_enemy.round(1)
     fator_elo_inimigo = (1.0 + ((avg_enemy - 12.0) * 0.015)).clip(lower=0.80, upper=1.30)
@@ -508,12 +522,12 @@ def get_leaderboard(week_start=None, period='week', month_start=None):
         query_geral = text("""
             SELECT p.id_player, p.nick, p.player_tag,
                    COUNT(DISTINCT s.match_id) as partidas,
-                   SUM(s.kills) as total_kills,
-                   AVG(s.kills) as media_kills,
-                   SUM(s.deaths) as total_deaths,
-                   AVG(s.score) as score_medio,
-                   AVG(s.headshot_percent) as hs_medio,
-                   SUM(CASE WHEN s.result = 'Vitória' THEN 1 ELSE 0 END) as vitorias,
+                   COALESCE(SUM(s.kills), 0) as total_kills,
+                   COALESCE(AVG(s.kills), 0) as media_kills,
+                   COALESCE(SUM(s.deaths), 0) as total_deaths,
+                   COALESCE(AVG(s.score), 0) as score_medio,
+                   COALESCE(AVG(s.headshot_percent), 0) as hs_medio,
+                   COALESCE(SUM(CASE WHEN s.result = 'Vitória' THEN 1 ELSE 0 END), 0) as vitorias,
                    AVG(NULLIF(s.enemy_avg_tier, 0)) as enemy_avg_medio
             FROM player p
             JOIN stats s ON p.id_player = s.id_player
@@ -526,7 +540,7 @@ def get_leaderboard(week_start=None, period='week', month_start=None):
             return base_empty
 
         df = _calcular_rating(df)
-        df = df.sort_values(by=['rating', 'kd', 'score_medio'], ascending=False)
+        df = df.sort_values(by=['rating', 'kd', 'score_medio'], ascending=False).reset_index(drop=True)
 
         highlights = {
             "mvp": df.loc[df['rating'].idxmax()].to_dict(),
@@ -540,12 +554,12 @@ def get_leaderboard(week_start=None, period='week', month_start=None):
         query_classe = text("""
             SELECT p.id_player, p.nick, p.player_tag, s.class,
                    COUNT(DISTINCT s.match_id) as partidas,
-                   SUM(s.kills) as total_kills,
-                   AVG(s.kills) as media_kills,
-                   SUM(s.deaths) as total_deaths,
-                   AVG(s.score) as score_medio,
-                   AVG(s.headshot_percent) as hs_medio,
-                   SUM(CASE WHEN s.result = 'Vitória' THEN 1 ELSE 0 END) as vitorias,
+                   COALESCE(SUM(s.kills), 0) as total_kills,
+                   COALESCE(AVG(s.kills), 0) as media_kills,
+                   COALESCE(SUM(s.deaths), 0) as total_deaths,
+                   COALESCE(AVG(s.score), 0) as score_medio,
+                   COALESCE(AVG(s.headshot_percent), 0) as hs_medio,
+                   COALESCE(SUM(CASE WHEN s.result = 'Vitória' THEN 1 ELSE 0 END), 0) as vitorias,
                    AVG(NULLIF(s.enemy_avg_tier, 0)) as enemy_avg_medio
             FROM player p
             JOIN stats s ON p.id_player = s.id_player
@@ -580,6 +594,7 @@ def get_leaderboard(week_start=None, period='week', month_start=None):
         }
     except Exception as e:
         print(f"[Leaderboard] Erro ao gerar ranking ({periodo_tipo}): {e}")
+        traceback.print_exc()
         return base_empty
 
 
