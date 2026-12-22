@@ -4,6 +4,8 @@ import time
 import urllib.parse
 from datetime import datetime, timedelta
 import traceback
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import bcrypt
 import numpy as np
 import pandas as pd
@@ -16,7 +18,18 @@ load_dotenv()
 
 api_key = os.getenv('API_KEY')
 DATABASE_URL = os.getenv('DATABASE')
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+# prepare_threshold=None: compatível com o pooler do Neon (endereço com "-pooler").
+# pool_recycle: descarta conexões antes de o Neon suspender o banco por inatividade (5 min).
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    pool_recycle=240,
+    connect_args={"prepare_threshold": None}
+)
+
+# Um jogador só é atualizado de novo depois deste intervalo
+SYNC_PROPRIO_MINUTOS = 5
+SYNC_GERAL_MINUTOS = 60
 
 AGENT_CLASSES = {
     'Jett': 'Duelist', 'Reyna': 'Duelist', 'Raze': 'Duelist', 'Phoenix': 'Duelist', 'Yoru': 'Duelist',
@@ -73,7 +86,12 @@ def get_period_bounds(period='week', week_start=None, month_start=None):
     return get_week_bounds(week_start)
 
 
-def get_available_periods(period='week', id_player=None):
+def _conexao(conn=None):
+    """Reaproveita a conexão recebida ou abre uma nova."""
+    return nullcontext(conn) if conn is not None else engine.connect()
+
+
+def get_available_periods(period='week', id_player=None, conn=None):
     trunc_unit = 'month' if period == 'month' else 'week'
     try:
         if id_player:
@@ -92,16 +110,16 @@ def get_available_periods(period='week', id_player=None):
             """)
             params = {}
 
-        with engine.connect() as conn:
-            rows = conn.execute(query, params).fetchall()
+        with _conexao(conn) as c:
+            rows = c.execute(query, params).fetchall()
             return [row[0] for row in rows if row[0]]
     except Exception as e:
         print(f"[DB] Erro ao buscar períodos ({period}): {e}")
         return []
 
 
-def get_available_weeks(id_player=None):
-    return get_available_periods(period='week', id_player=id_player)
+def get_available_weeks(id_player=None, conn=None):
+    return get_available_periods(period='week', id_player=id_player, conn=conn)
 
 
 # ==========================================
@@ -147,33 +165,56 @@ def get_all_players():
         return []
 
 
-def get_players_to_update(limit=2):
-    """Retorna os N jogadores que estão há mais tempo sem atualização."""
-    try:
-        with engine.connect() as conn:
-            query = text("""
-                SELECT id_player, nick, player_tag
+def reservar_proximo_jogador(id_atual=None):
+    """
+    Escolhe o próximo jogador com dados velhos e já marca como atualizado, em um
+    só comando, para que dois acessos ao mesmo tempo não busquem o mesmo jogador.
+    O jogador `id_atual` (quem abriu o site) tem prioridade e intervalo menor.
+    """
+    with engine.connect() as conn:
+        row = conn.execute(text("""
+            WITH alvo AS (
+                SELECT id_player, last_updated
                 FROM player
-                ORDER BY COALESCE(last_updated, '2000-01-01 00:00:00') ASC
-                LIMIT :lim
-            """)
-            rows = conn.execute(query, {"lim": limit}).fetchall()
-            return [{"id_player": r[0], "nick": r[1].strip(), "tag": r[2].strip().lstrip('#')} for r in rows]
-    except Exception as e:
-        print(f"[DB] Erro ao buscar fila de atualização: {e}")
-        return []
-
-
-def mark_player_updated(id_player):
-    try:
-        with engine.connect() as conn:
-            conn.execute(
-                text("UPDATE player SET last_updated = NOW() WHERE id_player = :id"),
-                {"id": id_player}
+                WHERE last_updated IS NULL
+                   OR last_updated < NOW() - make_interval(mins => :geral)
+                   OR (id_player = :atual AND last_updated < NOW() - make_interval(mins => :proprio))
+                ORDER BY (id_player = :atual) DESC, last_updated ASC NULLS FIRST
+                LIMIT 1
+                FOR UPDATE SKIP LOCKED
             )
-            conn.commit()
-    except Exception as e:
-        print(f"[DB] Erro ao marcar last_updated: {e}")
+            UPDATE player p
+            SET last_updated = NOW()
+            FROM alvo
+            WHERE p.id_player = alvo.id_player
+            RETURNING p.id_player, p.nick, p.player_tag, alvo.last_updated
+        """), {
+            "atual": id_atual if id_atual is not None else -1,
+            "geral": SYNC_GERAL_MINUTOS,
+            "proprio": SYNC_PROPRIO_MINUTOS
+        }).fetchone()
+        conn.commit()
+    if not row:
+        return None
+    return {"id_player": row[0], "nick": row[1].strip(), "tag": row[2].strip().lstrip('#'), "anterior": row[3]}
+
+
+def devolver_jogador(jogador):
+    """Desfaz a reserva para que o jogador seja tentado de novo."""
+    with engine.connect() as conn:
+        conn.execute(
+            text("UPDATE player SET last_updated = :anterior WHERE id_player = :id"),
+            {"anterior": jogador["anterior"], "id": jogador["id_player"]}
+        )
+        conn.commit()
+
+
+def contar_desatualizados():
+    with engine.connect() as conn:
+        return conn.execute(text("""
+            SELECT COUNT(*) FROM player
+            WHERE last_updated IS NULL OR last_updated < NOW() - make_interval(mins => :geral)
+        """), {"geral": SYNC_GERAL_MINUTOS}).scalar()
 
 
 def fetch_live_rank(id_player, nick, tag):
@@ -214,11 +255,11 @@ def fetch_live_rank(id_player, nick, tag):
     return rank_data
 
 
-def get_player_profile(id_player):
+def get_player_profile(id_player, conn=None, com_rank=True):
     try:
-        with engine.connect() as conn:
+        with _conexao(conn) as c:
             query = text("SELECT id_player, nick, player_tag, card_url FROM player WHERE id_player = :id")
-            row = conn.execute(query, {"id": id_player}).fetchone()
+            row = c.execute(query, {"id": id_player}).fetchone()
             if row:
                 nick = row[1]
                 tag = row[2]
@@ -227,11 +268,26 @@ def get_player_profile(id_player):
                     "nick": nick,
                     "tag": tag,
                     "card_url": row[3],
-                    "rank": fetch_live_rank(row[0], nick, tag)
+                    "rank": fetch_live_rank(row[0], nick, tag) if com_rank else None
                 }
     except Exception as e:
         print(f"[DB] Erro ao buscar perfil: {e}")
     return None
+
+
+def get_painel_jogador(id_player, week=None):
+    """Perfil, partidas e semanas em uma só conexão, com o rank buscado em paralelo."""
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        rank = None
+        with engine.connect() as conn:
+            profile = get_player_profile(id_player, conn=conn, com_rank=False)
+            if profile:
+                rank = executor.submit(fetch_live_rank, id_player, profile["nick"], profile["tag"])
+            partidas = get_historico_partidas(id_player, week, conn=conn)
+            semanas = get_available_weeks(id_player, conn=conn)
+        if profile:
+            profile["rank"] = rank.result()
+    return profile, partidas, semanas
 
 
 # ==========================================
@@ -371,7 +427,6 @@ def sync_matches_for_all_registered(matches_data, all_players_map):
     if not registros:
         return 0, cards_encontrados
 
-    inseridos = 0
     upsert_sql = text("""
         INSERT INTO stats (
             id_player, date, week, agent, kills, deaths, score,
@@ -385,55 +440,70 @@ def sync_matches_for_all_registered(matches_data, all_players_map):
     """)
 
     with engine.connect() as conn:
-        for reg in registros:
-            res = conn.execute(upsert_sql, reg)
-            if res.rowcount > 0:
-                inseridos += 1
+        # Envia todas as linhas de uma vez; rowcount soma só as que eram novas
+        inseridos = conn.execute(upsert_sql, registros).rowcount
         conn.commit()
 
     return inseridos, cards_encontrados
 
 
-def sync_player_on_login(id_player, nick, tag, cooldown_minutes=5):
+def sincronizar_desatualizados(id_atual=None, limite_segundos=8, pausa=0):
     """
-    Atualiza as partidas do usuário no login (e de qualquer amigo cadastrado
-    que jogou com ele) respeitando um cooldown para evitar rate limit (429).
+    Atualiza, um a um, os jogadores com dados velhos até acabar a fila ou o tempo.
+    É chamada quando alguém abre o site e pelo agendamento da Vercel.
     """
-    try:
-        with engine.connect() as conn:
-            row = conn.execute(
-                text("SELECT last_updated FROM player WHERE id_player = :id"),
-                {"id": id_player}
-            ).fetchone()
+    inicio = time.monotonic()
+    novas_total = 0
+    relatorio = []
+    status = "ok"
+    players_map = None
 
-        if row and row[0]:
-            if datetime.utcnow() - row[0] < timedelta(minutes=cooldown_minutes):
-                return {"status": "skipped_cooldown", "novas_partidas": 0}
+    while time.monotonic() - inicio < limite_segundos:
+        jogador = reservar_proximo_jogador(id_atual)
+        if not jogador:
+            break
+        if players_map is None:
+            players_map = {
+                (j['nick'].lower(), j['tag'].lower()): j['id_player'] for j in get_all_players()
+            }
 
-        matches_data, status_code = fetch_latest_matches(nick, tag, size=10)
-        if status_code != 200 or not matches_data:
-            return {"status": f"api_{status_code}", "novas_partidas": 0}
+        nome = f"{jogador['nick']}#{jogador['tag']}"
+        try:
+            matches_data, status_code = fetch_latest_matches(jogador['nick'], jogador['tag'], size=10)
+            if status_code == 429:
+                devolver_jogador(jogador)
+                relatorio.append({"jogador": nome, "status": "rate_limit_429"})
+                status = "rate_limit"
+                break
+            if status_code == 200 and matches_data:
+                novas, cards = sync_matches_for_all_registered(matches_data, players_map)
+                update_player_profile(
+                    jogador['id_player'], jogador['nick'], jogador['tag'], cards.get(jogador['id_player'])
+                )
+                novas_total += novas
+                relatorio.append({"jogador": nome, "status": "atualizado", "novas_linhas_salvas": novas})
+            else:
+                relatorio.append({"jogador": nome, "status": "sem_dados", "http_status": status_code})
+        except Exception as e:
+            print(f"[Sync] Erro ao sincronizar {nome}: {e}")
+            relatorio.append({"jogador": nome, "status": "erro"})
 
-        todos_jogadores = get_all_players()
-        players_map = {(j['nick'].lower(), j['tag'].lower()): j['id_player'] for j in todos_jogadores}
+        if pausa:
+            time.sleep(pausa)
 
-        novas, cards = sync_matches_for_all_registered(matches_data, players_map)
-        mark_player_updated(id_player)
-
-        if id_player in cards:
-            update_player_profile(id_player, nick, tag, cards[id_player])
-
-        return {"status": "synced", "novas_partidas": novas}
-    except Exception as e:
-        print(f"[LoginSync] Erro ao sincronizar {nick}#{tag}: {e}")
-        return {"status": "error", "novas_partidas": 0}
+    return {
+        "status": status,
+        "novas_partidas": novas_total,
+        "restantes": contar_desatualizados(),
+        "detalhes": relatorio
+    }
 
 
 # ==========================================
 # CONSULTAS DO DASHBOARD E LEADERBOARD
 # ==========================================
 
-def get_historico_partidas(id_player, week_start=None):
+def get_historico_partidas(id_player, week_start=None, conn=None):
     inicio, fim, _ = get_week_bounds(week_start)
     try:
         query = text("""
@@ -443,7 +513,8 @@ def get_historico_partidas(id_player, week_start=None):
               AND CAST(date AS TIMESTAMP) < CAST(:fim AS TIMESTAMP)
             ORDER BY CAST(date AS TIMESTAMP) DESC
         """)
-        df = pd.read_sql(query, engine, params={"id": id_player, "inicio": inicio, "fim": fim})
+        with _conexao(conn) as c:
+            df = pd.read_sql(query, c, params={"id": id_player, "inicio": inicio, "fim": fim})
         if df.empty:
             return []
         df['date'] = df['date'].astype(str)
@@ -513,10 +584,15 @@ def _calcular_rating(df):
 
 
 def get_leaderboard(week_start=None, period='week', month_start=None):
+    with engine.connect() as conn:
+        return _montar_leaderboard(conn, week_start, period, month_start)
+
+
+def _montar_leaderboard(conn, week_start, period, month_start):
     periodo_tipo = 'month' if period == 'month' else 'week'
     inicio, fim, ref_label = get_period_bounds(periodo_tipo, week_start=week_start, month_start=month_start)
     current_period = get_current_month_start() if periodo_tipo == 'month' else get_current_week_start()
-    available_periods = get_available_periods(periodo_tipo)
+    available_periods = get_available_periods(periodo_tipo, conn=conn)
 
     base_empty = {
         "period": periodo_tipo,
@@ -525,8 +601,8 @@ def get_leaderboard(week_start=None, period='week', month_start=None):
         "current_week": get_current_week_start(),
         "current_month": get_current_month_start(),
         "current_period": current_period,
-        "available_weeks": get_available_periods('week') if periodo_tipo == 'week' else [],
-        "available_months": get_available_periods('month') if periodo_tipo == 'month' else [],
+        "available_weeks": available_periods if periodo_tipo == 'week' else [],
+        "available_months": available_periods if periodo_tipo == 'month' else [],
         "available_periods": available_periods,
         "highlights": None,
         "best_by_class": {},
@@ -550,7 +626,7 @@ def get_leaderboard(week_start=None, period='week', month_start=None):
               AND CAST(s.date AS TIMESTAMP) < CAST(:fim AS TIMESTAMP)
             GROUP BY p.id_player, p.nick, p.player_tag
         """)
-        df = pd.read_sql(query_geral, engine, params={"inicio": inicio, "fim": fim})
+        df = pd.read_sql(query_geral, conn, params={"inicio": inicio, "fim": fim})
         if df.empty:
             return base_empty
 
@@ -583,7 +659,7 @@ def get_leaderboard(week_start=None, period='week', month_start=None):
               AND s.class IN ('Duelist', 'Initiator', 'Controller', 'Sentinel')
             GROUP BY p.id_player, p.nick, p.player_tag, s.class
         """)
-        df_class = pd.read_sql(query_classe, engine, params={"inicio": inicio, "fim": fim})
+        df_class = pd.read_sql(query_classe, conn, params={"inicio": inicio, "fim": fim})
         best_by_class = {}
 
         if not df_class.empty:
@@ -600,8 +676,8 @@ def get_leaderboard(week_start=None, period='week', month_start=None):
             "current_week": get_current_week_start(),
             "current_month": get_current_month_start(),
             "current_period": current_period,
-            "available_weeks": get_available_periods('week') if periodo_tipo == 'week' else [],
-            "available_months": get_available_periods('month') if periodo_tipo == 'month' else [],
+            "available_weeks": available_periods if periodo_tipo == 'week' else [],
+            "available_months": available_periods if periodo_tipo == 'month' else [],
             "available_periods": available_periods,
             "highlights": highlights,
             "best_by_class": best_by_class,
@@ -618,7 +694,9 @@ def get_leaderboard(week_start=None, period='week', month_start=None):
 # ==========================================
 
 def _get_font(size, bold=False):
+    pasta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
     caminhos = [
+        os.path.join(pasta, "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"),
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "arialbd.ttf" if bold else "arial.ttf"
     ]

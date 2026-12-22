@@ -1,8 +1,18 @@
 {
-  "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/index.html"
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "flask",
+  "regions": ["cle1"],
+  "functions": {
+    "app.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{node_modules/**,valorant-dashboard/**,.idea/**}"
     }
+  },
+  "crons": [
+    { "path": "/api/cron/update-all", "schedule": "0 3 * * *" },
+    { "path": "/api/cron/update-all", "schedule": "0 9 * * *" },
+    { "path": "/api/cron/update-all", "schedule": "0 15 * * *" },
+    { "path": "/api/cron/update-all", "schedule": "0 21 * * *" },
+    { "path": "/api/cron/weekly-report", "schedule": "0 11 * * 1" }
   ]
 }

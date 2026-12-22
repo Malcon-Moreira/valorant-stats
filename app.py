@@ -1,6 +1,5 @@
 import os
 import json
-import time
 import requests
 from datetime import datetime, timedelta
 from flask import Flask, jsonify, request
@@ -12,6 +11,9 @@ app = Flask(__name__)
 app.config["JWT_SECRET_KEY"] = os.getenv('CHAVE_API')
 app.config["JWT_ACCESS_TOKEN_EXPIRES"] = timedelta(days=1)
 jwt = JWTManager(app)
+
+# A Vercel define VERCEL=1. Lá cada chamada pode durar até 300 s; no Render, cerca de 30 s.
+NA_VERCEL = bool(os.getenv('VERCEL'))
 CORS(app)
 
 
@@ -37,16 +39,19 @@ def login():
     if not user:
         return jsonify({"msg": "Email ou senha incorretos"}), 401
 
-    # Atualiza as partidas do usuário e dos amigos cadastrados que jogaram com ele
-    sync_info = sync_player_on_login(user['id_player'], user['nick'], user['tag'])
-
     user_string = json.dumps(user)
     access_token = create_access_token(identity=user_string)
 
-    return jsonify(
-        access_token=access_token,
-        sync=sync_info
-    )
+    return jsonify(access_token=access_token)
+
+
+@app.route('/api/sync', methods=['POST'])
+@jwt_required()
+def sincronizar():
+    """O site chama esta rota ao abrir; só trabalha se houver dados velhos."""
+    user = json.loads(get_jwt_identity())
+    resultado = sincronizar_desatualizados(id_atual=user['id_player'], limite_segundos=8)
+    return jsonify({k: resultado[k] for k in ('status', 'novas_partidas', 'restantes')})
 
 
 @app.route('/api/matches', methods=['GET'])
@@ -58,10 +63,8 @@ def listar_partidas():
     week = request.args.get('week')
     current_week = get_current_week_start()
 
-    # Lê direto do Neon (o Cron e o login mantêm as partidas atualizadas)
-    partidas = get_historico_partidas(user['id_player'], week)
-    profile = get_player_profile(user['id_player'])
-    available_weeks = get_available_weeks(user['id_player'])
+    # Lê direto do Neon (a rota /api/sync mantém as partidas atualizadas)
+    profile, partidas, available_weeks = get_painel_jogador(user['id_player'], week)
 
     return jsonify({
         "profile": profile,
@@ -75,14 +78,11 @@ def listar_partidas():
 @app.route('/api/player/<int:id_player>', methods=['GET'])
 @jwt_required()
 def ver_perfil_jogador(id_player):
-    profile = get_player_profile(id_player)
-    if not profile:
-        return jsonify({"msg": "Jogador não encontrado"}), 404
-
     week = request.args.get('week')
     current_week = get_current_week_start()
-    partidas = get_historico_partidas(id_player, week)
-    available_weeks = get_available_weeks(id_player)
+    profile, partidas, available_weeks = get_painel_jogador(id_player, week)
+    if not profile:
+        return jsonify({"msg": "Jogador não encontrado"}), 404
 
     return jsonify({
         "profile": profile,
@@ -111,48 +111,12 @@ def cron_update_all():
     if not senha_cron or cron_token != f"Bearer {senha_cron}":
         return jsonify({"erro": "Acesso negado. Token de Cron inválido."}), 401
 
-    # Mapa de todos os jogadores cadastrados para extração compartilhada
-    todos_jogadores = get_all_players()
-    players_map = {(j['nick'].lower(), j['tag'].lower()): j['id_player'] for j in todos_jogadores}
-
-    # Pega apenas os 2 jogadores há mais tempo sem atualização (nunca dá timeout)
-    fila = get_players_to_update(limit=2)
-    relatorio = []
-
-    for jogador in fila:
-        nick = jogador['nick']
-        tag = jogador['tag']
-        id_p = jogador['id_player']
-
-        matches_data, status_code = fetch_latest_matches(nick, tag, size=10)
-
-        if status_code == 429:
-            relatorio.append({"jogador": f"{nick}#{tag}", "status": "rate_limit_429"})
-            break
-
-        if status_code == 200 and matches_data:
-            novas, cards = sync_matches_for_all_registered(matches_data, players_map)
-            update_player_profile(id_p, nick, tag, cards.get(id_p))
-            mark_player_updated(id_p)
-            relatorio.append({
-                "jogador": f"{nick}#{tag}",
-                "status": "atualizado",
-                "novas_linhas_salvas": novas
-            })
-        else:
-            mark_player_updated(id_p)
-            relatorio.append({
-                "jogador": f"{nick}#{tag}",
-                "status": "sem_dados",
-                "http_status": status_code
-            })
-
-        time.sleep(1.5)
+    resultado = sincronizar_desatualizados(limite_segundos=240 if NA_VERCEL else 12, pausa=1.5)
 
     return jsonify({
         "status": "sucesso",
-        "processados": len(relatorio),
-        "detalhes": relatorio
+        "processados": len(resultado["detalhes"]),
+        "detalhes": resultado["detalhes"]
     }), 200
 
 
@@ -163,6 +127,10 @@ def cron_weekly_report():
 
     if not senha_cron or cron_token != f"Bearer {senha_cron}":
         return jsonify({"erro": "Acesso negado. Token de Cron inválido."}), 401
+
+    # Garante que as partidas de domingo à noite entrem no resumo
+    if NA_VERCEL:
+        sincronizar_desatualizados(limite_segundos=180, pausa=1.5)
 
     segunda_atual = datetime.strptime(get_current_week_start(), '%Y-%m-%d')
     segunda_passada_dt = segunda_atual - timedelta(days=7)
