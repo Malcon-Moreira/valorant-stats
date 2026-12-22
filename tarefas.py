@@ -56,7 +56,11 @@ class Tarefas:
         if self.ultimo_sync and time.monotonic() - self.ultimo_sync < INTERVALO_SYNC_SEGUNDOS:
             return
         self.ultimo_sync = time.monotonic()
-        sincronizar_desatualizados(limite_segundos=180, pausa=1.5)
+        resultado = sincronizar_desatualizados(limite_segundos=180, pausa=1.5)
+        print(f"[Tarefas] Sync: {resultado['status']}, restam {resultado['restantes']}")
+        # A API limita as chamadas por minuto; continua a fila na próxima rodada
+        if resultado['status'] == 'rate_limit':
+            self.ultimo_sync = None
 
     def _resumo(self, dia):
         if self.dia_resumo != dia:
