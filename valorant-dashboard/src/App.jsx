@@ -1,14 +1,14 @@
-import React, { useMemo, useState, useEffect, useCallback } from 'react';
+import React, { lazy, Suspense, useMemo, useRef, useState, useEffect } from 'react';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Auth from './pages/Auth';
 import {
   Crosshair, Target, Trophy, Swords, Crown,
   Calendar, User, Users, Filter, History, Activity, ThumbsDown, Skull
 } from 'lucide-react';
-import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid,
-  Tooltip, Legend, ResponsiveContainer
-} from 'recharts';
+import { API_URL } from './config';
+
+// A biblioteca de gráficos é pesada; só é baixada quando há gráfico para mostrar
+const MatchChart = lazy(() => import('./MatchChart'));
 
 const PrivateRoute = ({ children }) => {
   const token = localStorage.getItem('token');
@@ -253,7 +253,24 @@ function ValorantDashboard() {
   const [activeTab, setActiveTab] = useState('personal');
   const [roleFilter, setRoleFilter] = useState('All');
 
-  const baseUrl = 'https://valorant-backend-76hl.onrender.com';
+  // `loading` vale só para a primeira carga; depois a tela continua visível
+  const [refreshing, setRefreshing] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const pendingCount = useRef(0);
+  const personalRequest = useRef(0);
+  const leaderboardRequest = useRef(0);
+  const currentView = useRef({ week: null, friendId: null, leaderboard: { period: 'week' } });
+
+  const trackPending = async (work) => {
+    pendingCount.current += 1;
+    setRefreshing(true);
+    try {
+      return await work();
+    } finally {
+      pendingCount.current -= 1;
+      if (pendingCount.current === 0) setRefreshing(false);
+    }
+  };
 
   const getHeaders = () => ({
     'Authorization': `Bearer ${localStorage.getItem('token')}`
@@ -266,18 +283,26 @@ function ValorantDashboard() {
       return;
     }
 
-    setLoading(true);
+    const personalId = ++personalRequest.current;
+    const leaderboardId = ++leaderboardRequest.current;
+    const lbWeek = globalSubTab === 'past' ? selectedGlobalWeek : '';
+    currentView.current = {
+      week: null,
+      friendId: null,
+      leaderboard: { period: leaderboardPeriod, weekStr: lbWeek, monthStr: selectedMonth }
+    };
     const lbQuery = leaderboardPeriod === 'month'
       ? `?period=month${selectedMonth ? `&month=${selectedMonth}` : ''}`
       : `?period=week${globalSubTab === 'past' && selectedGlobalWeek ? `&week=${selectedGlobalWeek}` : ''}`;
 
-    Promise.all([
-      fetch(`${baseUrl}/api/matches`, { headers: getHeaders() }),
-      fetch(`${baseUrl}/api/leaderboard${lbQuery}`, { headers: getHeaders() })
+    trackPending(() => Promise.all([
+      fetch(`${API_URL}/api/matches`, { headers: getHeaders() }),
+      fetch(`${API_URL}/api/leaderboard${lbQuery}`, { headers: getHeaders() })
     ])
       .then(async ([resMatches, resLeaderboard]) => {
         if (!resMatches.ok) throw new Error("Falha na autorização");
         const dataMatches = await resMatches.json();
+        if (personalId !== personalRequest.current) return;
 
         setMatches(dataMatches.matches || []);
         setProfile(dataMatches.profile || null);
@@ -291,51 +316,54 @@ function ValorantDashboard() {
 
         if (resLeaderboard.ok) {
           const dataLeaderboard = await resLeaderboard.json();
+          if (leaderboardId !== leaderboardRequest.current) return;
           setLeaderboard(dataLeaderboard);
           if (dataLeaderboard.current_month && !selectedMonth) {
             setSelectedMonth(dataLeaderboard.current_month);
           }
           const pastGlobal = (dataLeaderboard.available_weeks || []).filter(w => w !== dataLeaderboard.current_week);
-          setSelectedGlobalWeek(pastGlobal[0] || '');
+          setSelectedGlobalWeek(lbWeek || pastGlobal[0] || '');
         }
-        setLoading(false);
       })
       .catch(error => {
         console.error("Erro no processo:", error);
-        setLoading(false);
-      });
+      })
+      .finally(() => setLoading(false)));
   };
 
   useEffect(() => {
     loadMyData();
   }, []);
 
-  const fetchPersonalWeek = async (weekStr, friendId = null) => {
-    setLoading(true);
+  const fetchPersonalWeek = async (weekStr, friendId = null, silent = false) => {
+    const requestId = ++personalRequest.current;
     try {
       const endpoint = friendId
-        ? `${baseUrl}/api/player/${friendId}${weekStr ? `?week=${weekStr}` : ''}`
-        : `${baseUrl}/api/matches${weekStr ? `?week=${weekStr}` : ''}`;
+        ? `${API_URL}/api/player/${friendId}${weekStr ? `?week=${weekStr}` : ''}`
+        : `${API_URL}/api/matches${weekStr ? `?week=${weekStr}` : ''}`;
 
       const res = await fetch(endpoint, { headers: getHeaders() });
       if (res.ok) {
         const data = await res.json();
+        // Se outra semana ou jogador foi escolhido nesse meio tempo, ignora esta resposta
+        if (requestId !== personalRequest.current) return false;
+        currentView.current = { ...currentView.current, week: weekStr || null, friendId };
         setMatches(data.matches || []);
         setProfile(data.profile || null);
         setPersonalCurrentWeek(data.current_week || '');
         const past = (data.available_weeks || []).filter(w => w !== data.current_week);
         setPersonalPastWeeks(past);
-        setRoleFilter('All');
+        if (!silent) setRoleFilter('All');
+        return true;
       }
     } catch (error) {
       console.error("Erro ao carregar semana do perfil:", error);
-    } finally {
-      setLoading(false);
     }
+    return false;
   };
 
   const fetchLeaderboardData = async ({ period = 'week', weekStr = '', monthStr = '' }) => {
-    setLoading(true);
+    const requestId = ++leaderboardRequest.current;
     try {
       const params = new URLSearchParams();
       params.set('period', period);
@@ -345,11 +373,13 @@ function ValorantDashboard() {
         params.set('week', weekStr);
       }
 
-      const res = await fetch(`${baseUrl}/api/leaderboard?${params.toString()}`, {
+      const res = await fetch(`${API_URL}/api/leaderboard?${params.toString()}`, {
         headers: getHeaders()
       });
       if (res.ok) {
         const data = await res.json();
+        if (requestId !== leaderboardRequest.current) return;
+        currentView.current = { ...currentView.current, leaderboard: { period, weekStr, monthStr } };
         setLeaderboard(data);
         if (period === 'month' && !monthStr && data.current_month) {
           setSelectedMonth(data.current_month);
@@ -357,23 +387,67 @@ function ValorantDashboard() {
       }
     } catch (error) {
       console.error("Erro ao carregar leaderboard:", error);
-    } finally {
-      setLoading(false);
     }
   };
+
+  const showPersonalWeek = (weekStr, friendId) =>
+    trackPending(() => fetchPersonalWeek(weekStr, friendId));
+
+  const showLeaderboard = (options) =>
+    trackPending(() => fetchLeaderboardData(options));
+
+  // Recarrega o que está na tela sem interromper uma navegação em andamento
+  const reloadCurrentView = async () => {
+    if (pendingCount.current > 0) return;
+    const { week, friendId, leaderboard: lb } = currentView.current;
+    await Promise.all([
+      week === undefined ? null : fetchPersonalWeek(week, friendId, true),
+      fetchLeaderboardData(lb)
+    ]);
+  };
+
+  // Ao abrir o site, pede ao backend que atualize os jogadores com dados velhos
+  useEffect(() => {
+    if (loading || !localStorage.getItem('token')) return undefined;
+    let active = true;
+
+    const sync = async () => {
+      setSyncing(true);
+      try {
+        for (let round = 0; round < 10 && active; round += 1) {
+          const res = await fetch(`${API_URL}/api/sync`, { method: 'POST', headers: getHeaders() });
+          if (!res.ok || !active) break;
+          const data = await res.json();
+          if (data.novas_partidas > 0 && active) await reloadCurrentView();
+          if (data.status !== 'ok' || !data.restantes) break;
+        }
+      } catch (error) {
+        console.error('Erro ao atualizar partidas:', error);
+      } finally {
+        if (active) setSyncing(false);
+      }
+    };
+    sync();
+
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
 
   const handlePersonalSubTabChange = (tab) => {
     setPersonalSubTab(tab);
     const friendId = viewingFriend ? profile?.id_player : null;
     if (tab === 'current') {
-      fetchPersonalWeek(null, friendId);
+      showPersonalWeek(null, friendId);
     } else if (personalPastWeeks.length > 0) {
       const targetWeek = selectedPersonalWeek && personalPastWeeks.includes(selectedPersonalWeek)
         ? selectedPersonalWeek
         : personalPastWeeks[0];
       setSelectedPersonalWeek(targetWeek);
-      fetchPersonalWeek(targetWeek, friendId);
+      showPersonalWeek(targetWeek, friendId);
     } else {
+      // Sem semanas anteriores: nada para buscar nem para recarregar depois
+      personalRequest.current += 1;
+      currentView.current = { ...currentView.current, week: undefined };
       setMatches([]);
     }
   };
@@ -383,10 +457,10 @@ function ValorantDashboard() {
     if (nextPeriod === 'month') {
       const targetMonth = selectedMonth || leaderboard.current_month || '';
       setSelectedMonth(targetMonth);
-      fetchLeaderboardData({ period: 'month', monthStr: targetMonth });
+      showLeaderboard({ period: 'month', monthStr: targetMonth });
     } else {
       setGlobalSubTab('current');
-      fetchLeaderboardData({ period: 'week' });
+      showLeaderboard({ period: 'week' });
     }
   };
 
@@ -394,22 +468,23 @@ function ValorantDashboard() {
     setGlobalSubTab(tab);
     const pastGlobal = (leaderboard.available_weeks || []).filter(w => w !== leaderboard.current_week);
     if (tab === 'current') {
-      fetchLeaderboardData({ period: 'week' });
+      showLeaderboard({ period: 'week' });
     } else if (pastGlobal.length > 0) {
       const targetWeek = selectedGlobalWeek && pastGlobal.includes(selectedGlobalWeek)
         ? selectedGlobalWeek
         : pastGlobal[0];
       setSelectedGlobalWeek(targetWeek);
-      fetchLeaderboardData({ period: 'week', weekStr: targetWeek });
+      showLeaderboard({ period: 'week', weekStr: targetWeek });
     }
   };
 
   const handleViewPlayer = async (idPlayer) => {
     if (!idPlayer) return;
-    setViewingFriend(true);
-    setPersonalSubTab('current');
-    setActiveTab('personal');
-    await fetchPersonalWeek(null, idPlayer);
+    if (await showPersonalWeek(null, idPlayer)) {
+      setViewingFriend(true);
+      setPersonalSubTab('current');
+      setActiveTab('personal');
+    }
   };
 
   const globalPastWeeks = useMemo(() => {
@@ -502,30 +577,6 @@ function ValorantDashboard() {
     }));
   }, [filteredMatches]);
 
-  const renderAgentTick = useCallback((props) => {
-    const { x, y, payload } = props;
-    const entry = chartData[payload?.index];
-    const agentKey = String(entry?.agent || '').toLowerCase().trim();
-    const iconUrl = assets?.agents?.[agentKey]?.icon;
-
-    if (!iconUrl) {
-      return (
-        <text x={x} y={y + 14} textAnchor="middle" fill="#a0aec0" fontSize={11}>
-          {payload?.value}
-        </text>
-      );
-    }
-
-    return (
-      <g transform={`translate(${x},${y + 6})`}>
-        <image href={iconUrl} x={-12} y={0} width={24} height={24} />
-        <text x={0} y={36} textAnchor="middle" fill="#a0aec0" fontSize={10}>
-          {payload?.value}
-        </text>
-      </g>
-    );
-  }, [assets, chartData]);
-
   const getClassColor = (agentClass) => {
     switch (agentClass) {
       case 'Duelist': return 'text-orange-400 bg-orange-400/10 border-orange-400/20';
@@ -592,7 +643,16 @@ function ValorantDashboard() {
         </div>
       </nav>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      {syncing && (
+        <p role="status" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 text-sm text-slate-400 animate-pulse">
+          Buscando partidas novas...
+        </p>
+      )}
+
+      <main
+        aria-busy={refreshing}
+        className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8 transition-opacity ${refreshing ? 'opacity-50' : ''}`}
+      >
 
         {/* ABA 1: PERFIL DO JOGADOR */}
         {activeTab === 'personal' && (
@@ -679,7 +739,7 @@ function ValorantDashboard() {
                   value={selectedPersonalWeek}
                   onChange={(e) => {
                     setSelectedPersonalWeek(e.target.value);
-                    fetchPersonalWeek(e.target.value, viewingFriend ? profile?.id_player : null);
+                    showPersonalWeek(e.target.value, viewingFriend ? profile?.id_player : null);
                   }}
                   className="bg-[#1f2326] border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-white outline-none cursor-pointer"
                 >
@@ -789,24 +849,9 @@ function ValorantDashboard() {
                         Kills vs Mortes
                       </h2>
                       <div className="h-80 w-full">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 24 }}>
-                            <CartesianGrid strokeDasharray="3 3" stroke="#2d3748" vertical={false} />
-                            <XAxis
-                              dataKey="name"
-                              stroke="#a0aec0"
-                              tick={renderAgentTick}
-                              height={54}
-                              tickLine={false}
-                              axisLine={false}
-                            />
-                            <YAxis stroke="#a0aec0" fontSize={12} tickLine={false} axisLine={false} />
-                            <Tooltip contentStyle={{ backgroundColor: '#1a202c', borderColor: '#2d3748', borderRadius: '8px', color: '#fff' }} />
-                            <Legend />
-                            <Bar dataKey="Kills" fill="#ff4655" radius={[4, 4, 0, 0]} maxBarSize={50} />
-                            <Bar dataKey="Deaths" fill="#4a5568" radius={[4, 4, 0, 0]} maxBarSize={50} />
-                          </BarChart>
-                        </ResponsiveContainer>
+                        <Suspense fallback={null}>
+                          <MatchChart data={chartData} agents={assets?.agents} />
+                        </Suspense>
                       </div>
                     </div>
 
@@ -932,7 +977,7 @@ function ValorantDashboard() {
                     value={selectedMonth}
                     onChange={(e) => {
                       setSelectedMonth(e.target.value);
-                      fetchLeaderboardData({ period: 'month', monthStr: e.target.value });
+                      showLeaderboard({ period: 'month', monthStr: e.target.value });
                     }}
                     className="bg-[#1f2326] border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-white outline-none cursor-pointer capitalize"
                   >
@@ -976,7 +1021,7 @@ function ValorantDashboard() {
                     value={selectedGlobalWeek}
                     onChange={(e) => {
                       setSelectedGlobalWeek(e.target.value);
-                      fetchLeaderboardData({ period: 'week', weekStr: e.target.value });
+                      showLeaderboard({ period: 'week', weekStr: e.target.value });
                     }}
                     className="bg-[#1f2326] border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-white outline-none cursor-pointer"
                   >
