@@ -1,0 +1,18 @@
+name: Acordar backend
+
+# O backend se mantém acordado sozinho das 11h à meia-noite (tarefas.py), mas alguém
+# precisa acordá-lo pela manhã. Na segunda isso também dispara o resumo do WhatsApp.
+on:
+  schedule:
+    - cron: '7 14 * * *'   # todo dia, 11:07 em Brasília
+    - cron: '7 11 * * 1'   # segunda, 08:07 em Brasília
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  acordar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: curl --fail --silent --show-error --max-time 120 --retry 2 --retry-all-errors https://valorant-backend-76hl.onrender.com/health

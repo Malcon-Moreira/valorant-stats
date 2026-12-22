@@ -18,14 +18,8 @@ load_dotenv()
 
 api_key = os.getenv('API_KEY')
 DATABASE_URL = os.getenv('DATABASE')
-# prepare_threshold=None: compatível com o pooler do Neon (endereço com "-pooler").
 # pool_recycle: descarta conexões antes de o Neon suspender o banco por inatividade (5 min).
-engine = create_engine(
-    DATABASE_URL,
-    pool_pre_ping=True,
-    pool_recycle=240,
-    connect_args={"prepare_threshold": None}
-)
+engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_recycle=240)
 
 # Um jogador só é atualizado de novo depois deste intervalo
 SYNC_PROPRIO_MINUTOS = 5
@@ -45,6 +39,11 @@ AGENT_CLASSES = {
 # Cache em memória para rank ao vivo via API: {id_player: (expires_at, rank_dict)}
 _RANK_CACHE = {}
 RANK_CACHE_TTL_SECONDS = 300
+
+# Cache em memória do leaderboard: {(período, semana, mês, semana e mês atuais): (expira_em, dados)}
+_LEADERBOARD_CACHE = {}
+LEADERBOARD_CACHE_TTL_SECONDS = 300
+LEADERBOARD_CACHE_MAX = 50
 
 
 # ==========================================
@@ -450,7 +449,7 @@ def sync_matches_for_all_registered(matches_data, all_players_map):
 def sincronizar_desatualizados(id_atual=None, limite_segundos=8, pausa=0):
     """
     Atualiza, um a um, os jogadores com dados velhos até acabar a fila ou o tempo.
-    É chamada quando alguém abre o site e pelo agendamento da Vercel.
+    É chamada quando alguém abre o site e pelas tarefas do próprio backend (tarefas.py).
     """
     inicio = time.monotonic()
     novas_total = 0
@@ -491,6 +490,9 @@ def sincronizar_desatualizados(id_atual=None, limite_segundos=8, pausa=0):
         if pausa:
             time.sleep(pausa)
 
+    if novas_total:
+        _LEADERBOARD_CACHE.clear()
+
     return {
         "status": status,
         "novas_partidas": novas_total,
@@ -522,6 +524,30 @@ def get_historico_partidas(id_player, week_start=None, conn=None):
     except Exception as e:
         print(f"[DB] Erro ao ler histórico: {e}")
         return []
+
+
+def reservar_resumo(semana):
+    """Marca o resumo da semana como enviado. Devolve False se outro envio já o fez."""
+    with engine.connect() as conn:
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS resumo_semanal (
+                semana VARCHAR(10) PRIMARY KEY,
+                enviado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """))
+        res = conn.execute(
+            text("INSERT INTO resumo_semanal (semana) VALUES (:semana) ON CONFLICT DO NOTHING"),
+            {"semana": semana}
+        )
+        conn.commit()
+        return res.rowcount == 1
+
+
+def liberar_resumo(semana):
+    """Desfaz a marca quando o envio falhou, para permitir nova tentativa."""
+    with engine.connect() as conn:
+        conn.execute(text("DELETE FROM resumo_semanal WHERE semana = :semana"), {"semana": semana})
+        conn.commit()
 
 
 def _calcular_rating(df):
@@ -584,8 +610,21 @@ def _calcular_rating(df):
 
 
 def get_leaderboard(week_start=None, period='week', month_start=None):
+    # O período atual entra na chave para o cache não atravessar a virada da semana ou do mês
+    chave = (period, week_start, month_start, get_current_week_start(), get_current_month_start())
+    guardado = _LEADERBOARD_CACHE.get(chave)
+    if guardado and guardado[0] > time.monotonic():
+        return guardado[1]
+
     with engine.connect() as conn:
-        return _montar_leaderboard(conn, week_start, period, month_start)
+        dados = _montar_leaderboard(conn, week_start, period, month_start)
+
+    # Resultado vazio não é guardado: pode ser uma falha momentânea do banco
+    if dados.get('ranking'):
+        if len(_LEADERBOARD_CACHE) >= LEADERBOARD_CACHE_MAX:
+            _LEADERBOARD_CACHE.clear()
+        _LEADERBOARD_CACHE[chave] = (time.monotonic() + LEADERBOARD_CACHE_TTL_SECONDS, dados)
+    return dados
 
 
 def _montar_leaderboard(conn, week_start, period, month_start):
@@ -694,9 +733,7 @@ def _montar_leaderboard(conn, week_start, period, month_start):
 # ==========================================
 
 def _get_font(size, bold=False):
-    pasta = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
     caminhos = [
-        os.path.join(pasta, "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"),
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "arialbd.ttf" if bold else "arial.ttf"
     ]

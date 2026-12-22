@@ -1,19 +1,16 @@
 import os
 import json
-import requests
-from datetime import datetime, timedelta
+from datetime import timedelta
 from flask import Flask, jsonify, request
 from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity
 from flask_cors import CORS
 from models import *
+from resumo import enviar_resumo_semanal
 
 app = Flask(__name__)
 app.config["JWT_SECRET_KEY"] = os.getenv('CHAVE_API')
 app.config["JWT_ACCESS_TOKEN_EXPIRES"] = timedelta(days=1)
 jwt = JWTManager(app)
-
-# A Vercel define VERCEL=1. Lá cada chamada pode durar até 300 s; no Render, cerca de 30 s.
-NA_VERCEL = bool(os.getenv('VERCEL'))
 CORS(app)
 
 
@@ -27,6 +24,12 @@ def register():
     if sucesso:
         return jsonify({"msg": "Usuário criado com sucesso!"}), 201
     return jsonify({"msg": "Erro ao criar usuário ou email já existe."}), 400
+
+
+@app.route('/health', methods=['GET'])
+def health():
+    """Resposta leve, sem banco, usada para manter o Render acordado."""
+    return jsonify({"status": "ok"})
 
 
 @app.route("/login", methods=["POST"])
@@ -111,7 +114,7 @@ def cron_update_all():
     if not senha_cron or cron_token != f"Bearer {senha_cron}":
         return jsonify({"erro": "Acesso negado. Token de Cron inválido."}), 401
 
-    resultado = sincronizar_desatualizados(limite_segundos=240 if NA_VERCEL else 12, pausa=1.5)
+    resultado = sincronizar_desatualizados(limite_segundos=12, pausa=1.5)
 
     return jsonify({
         "status": "sucesso",
@@ -128,72 +131,8 @@ def cron_weekly_report():
     if not senha_cron or cron_token != f"Bearer {senha_cron}":
         return jsonify({"erro": "Acesso negado. Token de Cron inválido."}), 401
 
-    # Garante que as partidas de domingo à noite entrem no resumo
-    if NA_VERCEL:
-        sincronizar_desatualizados(limite_segundos=180, pausa=1.5)
-
-    segunda_atual = datetime.strptime(get_current_week_start(), '%Y-%m-%d')
-    segunda_passada_dt = segunda_atual - timedelta(days=7)
-    domingo_passado_dt = segunda_atual - timedelta(days=1)
-
-    semana_passada_str = segunda_passada_dt.strftime('%Y-%m-%d')
-    periodo_fmt = f"{segunda_passada_dt.strftime('%d/%m')} a {domingo_passado_dt.strftime('%d/%m')}"
-
-    dados = get_leaderboard(week_start=semana_passada_str, period='week')
-
-    if not dados.get('highlights') or not dados.get('ranking'):
-        return jsonify({
-            "status": "ignorado",
-            "msg": f"Nenhuma partida registrada na semana {periodo_fmt}."
-        }), 200
-
-    hl = dados['highlights']
-    best_class = dados.get('best_by_class', {})
-
-    linhas = [
-        f"🏆 *RESUMO SEMANAL - VALOSTATS* ({periodo_fmt})\n",
-        f"👑 *MVP:* {hl['mvp']['nick']} ({hl['mvp']['rating']} pts | K/D {hl['mvp']['kd']})",
-        f"👎 *Fracassado:* {hl['worst']['nick']} ({hl['worst']['rating']} pts | K/D {hl['worst']['kd']})",
-        f"🔫 *Kills/jogo:* {hl['top_kills']['nick']} ({hl['top_kills']['media_kills']})",
-        f"🎯 *HS%:* {hl['top_hs']['nick']} ({hl['top_hs']['hs_medio']}%)",
-        f"💀 *Mais mortes:* {hl['most_deaths']['nick']} ({hl['most_deaths']['total_deaths']})",
-        f"🥇 *Mais vitórias:* {hl['most_wins']['nick']} ({hl['most_wins']['vitorias']})\n"
-    ]
-
-    if best_class:
-        linhas.append("🎭 *Melhores por Classe:*")
-        for role in ['Duelist', 'Initiator', 'Controller', 'Sentinel']:
-            if role in best_class:
-                p = best_class[role]
-                linhas.append(f"• *{role}:* {p['nick']} ({p['rating']} pts)")
-
-    mensagem = "\n".join(linhas)[:1020]
-    img_buffer = gerar_imagem_leaderboard(dados, periodo_fmt)
-
-    media_url = os.getenv('GREEN_API_MEDIA_URL') or os.getenv('GREEN_API_URL')
-    id_instance = os.getenv('GREEN_API_ID')
-    api_token = os.getenv('GREEN_API_TOKEN')
-    group_id = os.getenv('WHATSAPP_GROUP_ID')
-
-    if not all([media_url, id_instance, api_token, group_id]):
-        return jsonify({"erro": "Variáveis da Green-API não configuradas no Render."}), 500
-
-    url_envio = f"{media_url}/waInstance{id_instance}/sendFileByUpload/{api_token}"
-    data_payload = {
-        "chatId": group_id,
-        "caption": mensagem
-    }
-    files_payload = {
-        "file": ("placar_semanal.png", img_buffer, "image/png")
-    }
-
-    try:
-        res = requests.post(url_envio, data=data_payload, files=files_payload, timeout=20)
-        if res.status_code == 200:
-            return jsonify({"status": "sucesso", "msg": "Imagem e resumo enviados no WhatsApp!", "green_api": res.json()}), 200
-        return jsonify({"status": "erro", "detalhe": res.text}), res.status_code
-    except Exception as e:
-        return jsonify({"status": "erro", "motivo": str(e)}), 500
+    resultado, codigo = enviar_resumo_semanal()
+    return jsonify(resultado), codigo
 
 
 if __name__ == '__main__':
