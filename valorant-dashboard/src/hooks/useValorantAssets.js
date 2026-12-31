@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 
-const CHAVE = 'valostats_imagens_v2';
+const CHAVE = 'valostats_imagens_v3';
 const VALIDADE_MS = 7 * 24 * 60 * 60 * 1000;
 const VAZIO = { agents: {}, roles: {}, maps: {}, tiers: {} };
 const API = 'https://valorant-api.com/v1';
@@ -19,7 +19,8 @@ function montar(agentes, mapas, elos) {
     assets.maps[chaveDe(displayName)] = { name: displayName, icon: listViewIcon || splash };
   });
   (elos.at(-1)?.tiers || []).forEach(({ tier, tierName, smallIcon, largeIcon }) => {
-    assets.tiers[tier] = { name: tierName, icon: smallIcon || largeIcon };
+    // A API manda "PLATINUM 1"; aqui vira "Platinum 1", como no resto do site
+    assets.tiers[tier] = { name: tierName[0] + tierName.slice(1).toLowerCase(), icon: smallIcon || largeIcon };
   });
   return assets;
 }

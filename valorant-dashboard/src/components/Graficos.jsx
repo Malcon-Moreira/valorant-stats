@@ -19,10 +19,12 @@ function Dica({ active, payload, children }) {
   );
 }
 
-function MarcaAgente({ x, y, payload, dados }) {
+function MarcaAgente({ x, y, payload, width, dados }) {
+  // Com muitas partidas em uma tela estreita, o ícone encolhe para não encostar no vizinho
+  const lado = Math.max(12, Math.min(22, (width / dados.length) - 3));
   const agente = dados[payload.index]?.agent;
   const icone = useAssets().agents[chaveDe(agente)]?.icon;
-  return icone ? <image href={icone} x={x - 10} y={y + 4} width={20} height={20}><title>{agente}</title></image> : null;
+  return icone ? <image href={icone} x={x - lado / 2} y={y + 4} width={lado} height={lado}><title>{agente}</title></image> : null;
 }
 
 /** `partidas` da mais antiga para a mais nova. */

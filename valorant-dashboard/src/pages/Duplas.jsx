@@ -24,7 +24,7 @@ export default function Duplas() {
                 { titulo: 'Dupla', alinhar: 'left', valor: ({ jogadores: [a, b] }) => (
                   <span className="inline-flex items-center gap-3">
                     <span className="hidden sm:flex -space-x-2.5">
-                      {[a, b].map((j) => <Avatar key={j.id_player} nick={j.nick} className="w-9 h-9 text-sm ring-2 ring-painel" />)}
+                      {[a, b].map((j) => <Avatar key={j.id_player} id={j.id_player} nick={j.nick} className="w-9 h-9 text-sm ring-2 ring-painel" />)}
                     </span>
                     <span className="font-semibold">
                       <Jogador id={a.id_player} nick={a.nick} /> <span className="text-suave font-normal">e</span> <Jogador id={b.id_player} nick={b.nick} />

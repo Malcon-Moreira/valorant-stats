@@ -19,7 +19,7 @@ export default function Hall() {
                   </p>
                   <h2 className="text-suave mt-2">{r.titulo}</h2>
                   <div className="flex items-center gap-3 mt-5 pt-4 border-t border-linha">
-                    <Avatar nick={r.nick} />
+                    <Avatar id={r.id_player} nick={r.nick} />
                     <div className="min-w-0 leading-snug">
                       <Jogador id={r.id_player} nick={r.nick} className="font-semibold break-words" />
                       <Link to={`/partida/${r.match_id}`} className="block text-sm text-suave hover:text-texto">

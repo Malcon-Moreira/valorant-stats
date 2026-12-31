@@ -26,7 +26,7 @@ export default function Layout() {
     <div className="min-h-screen pb-24 lg:pb-0">
       <header className="bg-fundo/90 backdrop-blur-md border-b border-linha sticky top-0 z-40">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center gap-8">
-          <NavLink to="/perfil" className="rounded-lg"><Marca /></NavLink>
+          <NavLink to="/perfil" className="flex rounded-lg"><Marca /></NavLink>
 
           {/* No computador, menu no topo */}
           <nav aria-label="Principal" className="hidden lg:flex items-center gap-6 self-stretch">

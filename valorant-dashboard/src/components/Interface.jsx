@@ -120,12 +120,11 @@ export function Variacao({ valor, casas = 0, sufixo = '' }) {
 // Tons escuros o bastante para a inicial clara ser legível
 const CORES = ['#8a3644', '#2f5f8a', '#2c6b5c', '#7a5a22', '#644a86', '#80492f', '#3f6273'];
 
-/** Círculo com a inicial. A cor vem do nick, então cada pessoa tem sempre a mesma. */
-export function Avatar({ nick = '', className = 'w-9 h-9 text-sm' }) {
-  const soma = [...nick].reduce((total, letra) => (total ^ letra.codePointAt(0)) * 16777619 >>> 0, 2166136261) >>> 8;
+/** Círculo com a inicial. A cor vem do id, então cada pessoa tem sempre a mesma. */
+export function Avatar({ id, nick = '', className = 'w-9 h-9 text-sm' }) {
   const inicial = [...nick].find((letra) => /[\p{L}\p{N}]/u.test(letra)) || '?';
   return (
-    <span aria-hidden="true" style={{ background: CORES[soma % CORES.length] }} className={`inline-grid place-items-center shrink-0 rounded-full font-semibold text-texto uppercase ${className}`}>
+    <span aria-hidden="true" style={{ background: CORES[id % CORES.length] }} className={`inline-grid place-items-center shrink-0 rounded-full font-semibold text-texto uppercase ${className}`}>
       {inicial}
     </span>
   );
@@ -140,7 +139,7 @@ export const Jogador = ({ id, nick, tag, className = '' }) => {
 /** Avatar e nome lado a lado, para listas. */
 export const Pessoa = ({ id, nick, tag }) => (
   <span className="inline-flex items-center gap-3 min-w-0 align-middle">
-    <Avatar nick={nick} />
+    <Avatar id={id} nick={nick} />
     <Jogador id={id} nick={nick} tag={tag} className="font-semibold text-texto break-words min-w-0" />
   </span>
 );

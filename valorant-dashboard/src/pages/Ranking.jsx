@@ -61,7 +61,7 @@ function Ponta({ jogador: j, nome, icone: Icone, cor, fundo }) {
   return (
     <section className={`painel p-5 sm:p-6 flex flex-col justify-between gap-6 min-w-0 ${fundo}`}>
       <div className="flex items-center gap-4 min-w-0">
-        <Avatar nick={j.nick} className="w-14 h-14 text-xl" />
+        <Avatar id={j.id_player} nick={j.nick} className="w-14 h-14 text-xl" />
         <div className="min-w-0">
           <h2 className={`flex items-center gap-1.5 font-semibold ${cor}`}><Icone className="w-4 h-4" aria-hidden="true" />{nome}</h2>
           <Jogador id={j.id_player} nick={j.nick} className="block text-2xl font-bold tracking-tight break-words" />

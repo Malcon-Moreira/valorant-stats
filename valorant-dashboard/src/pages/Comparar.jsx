@@ -35,7 +35,7 @@ export default function Comparar() {
               <div className="grid grid-cols-2 sm:flex gap-2">
                 <Selecao rotulo="Primeiro jogador" valor={a} aoMudar={(v) => mudar('a', v)} opcoes={opcoes} />
                 <Selecao rotulo="Segundo jogador" valor={b} aoMudar={(v) => mudar('b', v)} opcoes={opcoes} />
-                <Selecao rotulo="Período" valor={periodo} aoMudar={(v) => mudar('periodo', v)} opcoes={PERIODOS} />
+                <Selecao rotulo="Período" valor={periodo} aoMudar={(v) => mudar('periodo', v)} opcoes={PERIODOS} className="col-span-2" />
               </div>
               {a === b
                 ? <Vazio>Escolha dois jogadores diferentes.</Vazio>
@@ -60,7 +60,7 @@ function Resultado({ caminho }) {
                 <tr className="border-b border-linha">
                   {[a, null, b].map((j, i) => (j ? (
                     <th key={j.id_player} scope="col" className="px-3 py-6 align-top font-normal">
-                      <Avatar nick={j.nick} className="w-14 h-14 text-xl" />
+                      <Avatar id={j.id_player} nick={j.nick} className="w-14 h-14 text-xl" />
                       <Jogador id={j.id_player} nick={j.nick} className="block mt-3 text-lg font-semibold break-words" />
                       {j.rank && (
                         <span className="flex flex-wrap items-center justify-center gap-1.5 mt-1 text-sm text-suave">
