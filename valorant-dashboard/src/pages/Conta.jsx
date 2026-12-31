@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Settings } from 'lucide-react';
 import { api } from '../api';
 import { CampoSenha, Enviar, Recado } from '../components/Formulario';
 import { Painel, Titulo } from '../components/Interface';
@@ -33,7 +32,7 @@ export default function Conta() {
 
   return (
     <>
-      <Titulo icone={Settings}>Minha conta</Titulo>
+      <Titulo>Minha conta</Titulo>
       <div className="max-w-md">
         <Painel titulo="Trocar senha">
           <form onSubmit={enviar} className="space-y-4">

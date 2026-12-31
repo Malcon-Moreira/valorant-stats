@@ -29,7 +29,7 @@ export const numero = (valor, casas = 0) =>
 export const comSinal = (valor, casas = 0) => `${valor > 0 ? '+' : ''}${numero(valor, casas)}`;
 
 export const corResultado = (resultado) =>
-  ({ 'Vitória': 'text-emerald-400', 'Derrota': 'text-red-400' })[resultado] || 'text-slate-400';
+  ({ 'Vitória': 'text-ganho', 'Derrota': 'text-perda' })[resultado] || 'text-suave';
 
 export const PERIODOS = [['mes', 'Últimos 30 dias'], ['trimestre', 'Últimos 90 dias'], ['tudo', 'Desde o início']];
 

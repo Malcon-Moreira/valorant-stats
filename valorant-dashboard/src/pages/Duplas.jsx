@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { Handshake } from 'lucide-react';
-import { Jogador, Painel, Resposta, Selecao, Tabela, Titulo, Vazio, Variacao } from '../components/Interface';
+import { Avatar, Jogador, Medida, Nota, Painel, Resposta, Selecao, Tabela, Titulo, Vazio, Variacao } from '../components/Interface';
 import { numero, PERIODOS } from '../formato';
 import { useDados } from '../hooks/useDados';
 
@@ -10,7 +9,6 @@ export default function Duplas() {
   return (
     <>
       <Titulo
-        icone={Handshake}
         descricao="Quem ganha mais quando joga junto, com pelo menos 3 partidas no mesmo time."
         acao={<Selecao rotulo="Período" valor={periodo} aoMudar={setPeriodo} opcoes={PERIODOS} />}
       >
@@ -24,19 +22,24 @@ export default function Duplas() {
               chave={(d) => d.jogadores.map((j) => j.id_player).join('-')}
               colunas={[
                 { titulo: 'Dupla', alinhar: 'left', valor: ({ jogadores: [a, b] }) => (
-                  <span className="font-bold text-white">
-                    <Jogador id={a.id_player} nick={a.nick} /> <span className="text-slate-500 font-normal">e</span> <Jogador id={b.id_player} nick={b.nick} />
+                  <span className="inline-flex items-center gap-3">
+                    <span className="hidden sm:flex -space-x-2.5">
+                      {[a, b].map((j) => <Avatar key={j.id_player} nick={j.nick} className="w-9 h-9 text-sm ring-2 ring-painel" />)}
+                    </span>
+                    <span className="font-semibold">
+                      <Jogador id={a.id_player} nick={a.nick} /> <span className="text-suave font-normal">e</span> <Jogador id={b.id_player} nick={b.nick} />
+                    </span>
                   </span>
                 ) },
                 { titulo: 'Partidas', valor: (d) => d.partidas },
                 { titulo: 'Vitórias', extra: true, valor: (d) => d.vitorias },
-                { titulo: 'Win rate', valor: (d) => <strong className="text-white">{numero(d.win_rate, 1)}%</strong> },
+                { titulo: 'Win rate', valor: (d) => <Medida parte={d.win_rate / 100}>{numero(d.win_rate, 1)}%</Medida> },
                 { titulo: 'Sinergia', valor: (d) => <Variacao valor={d.sinergia} casas={1} /> }
               ]}
             />
-            <p className="px-4 py-3 text-xs text-slate-400 border-t border-slate-800">
+            <Nota>
               Sinergia é a diferença, em pontos, entre o win rate da dupla e a média do win rate dos dois em todas as partidas.
-            </p>
+            </Nota>
           </Painel>
         ) : <Vazio>Nenhuma dupla jogou 3 partidas juntas neste período.</Vazio>)}
       </Resposta>

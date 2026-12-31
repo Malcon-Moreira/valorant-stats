@@ -1,17 +1,15 @@
 import { useSearchParams } from 'react-router-dom';
-import { Crosshair, Crown, Skull, Target, ThumbsDown, Trophy, Users } from 'lucide-react';
+import { Crosshair, Crown, Skull, Target, ThumbsDown, Trophy } from 'lucide-react';
 import { Classe } from '../components/Visuais';
-import { Alternar, Jogador, Painel, Resposta, Selecao, Tabela, Titulo, Vazio, Variacao } from '../components/Interface';
+import { Alternar, Avatar, Jogador, Nota, Painel, Pessoa, Resposta, Selecao, Tabela, Titulo, Vazio, Variacao } from '../components/Interface';
 import { CLASSES, numero, textoMes, textoSemana } from '../formato';
 import { useDados } from '../hooks/useDados';
 
-const DESTAQUES = [
-  ['mvp', () => 'MVP', Crown, 'border-t-yellow-400', 'text-yellow-400', (j) => `Rating ${numero(j.rating, 1)} · K/D ${numero(j.kd, 2)}`],
-  ['worst', (mes) => (mes ? 'Fudido do Mês' : 'Fudido da Semana'), ThumbsDown, 'border-t-red-500', 'text-red-400', (j) => `Rating ${numero(j.rating, 1)} · K/D ${numero(j.kd, 2)}`],
-  ['top_kills', () => 'Média de Kills', Crosshair, 'border-t-[#ff4655]', 'text-[#ff4655]', (j) => `${numero(j.media_kills, 1)} kills por partida`],
-  ['top_hs', () => 'Headshot %', Target, 'border-t-emerald-400', 'text-emerald-400', (j) => `${numero(j.hs_medio, 1)}% de headshot`],
-  ['most_deaths', () => 'Mais Mortes', Skull, 'border-t-slate-400', 'text-slate-300', (j) => `${j.total_deaths} mortes`],
-  ['most_wins', () => 'Mais Vitórias', Trophy, 'border-t-amber-400', 'text-amber-400', (j) => `${j.vitorias} ${j.vitorias === 1 ? 'vitória' : 'vitórias'}`]
+const OUTROS = [
+  ['top_kills', 'Mais kills', Crosshair, (j) => `${numero(j.media_kills, 1)} por partida`],
+  ['top_hs', 'Melhor mira', Target, (j) => `${numero(j.hs_medio, 1)}% de headshot`],
+  ['most_wins', 'Mais vitórias', Trophy, (j) => `${j.vitorias} ${j.vitorias === 1 ? 'vitória' : 'vitórias'}`],
+  ['most_deaths', 'Mais mortes', Skull, (j) => `${j.total_deaths} mortes`]
 ];
 
 export default function Ranking() {
@@ -27,11 +25,10 @@ export default function Ranking() {
   return (
     <>
       <Titulo
-        icone={Users}
-        descricao="Toque em um jogador para ver o perfil."
+        descricao="Quem está jogando melhor no grupo. Toque em um nome para ver o perfil."
         acao={<Alternar valor={mes ? 'mes' : 'semana'} aoMudar={(v) => mudar(v === 'mes', '')} opcoes={[['semana', 'Semanal'], ['mes', 'Mensal']]} />}
       >
-        Placar de Líderes
+        Ranking
       </Titulo>
       <Resposta de={resposta}>
         {(d) => {
@@ -59,38 +56,53 @@ export default function Ranking() {
   );
 }
 
+/** MVP e último colocado: nome grande e os números que explicam a posição. */
+function Ponta({ jogador: j, nome, icone: Icone, cor, fundo }) {
+  return (
+    <section className={`painel p-5 sm:p-6 flex flex-col justify-between gap-6 min-w-0 ${fundo}`}>
+      <div className="flex items-center gap-4 min-w-0">
+        <Avatar nick={j.nick} className="w-14 h-14 text-xl" />
+        <div className="min-w-0">
+          <h2 className={`flex items-center gap-1.5 font-semibold ${cor}`}><Icone className="w-4 h-4" aria-hidden="true" />{nome}</h2>
+          <Jogador id={j.id_player} nick={j.nick} className="block text-2xl font-bold tracking-tight break-words" />
+        </div>
+      </div>
+      <dl className="flex gap-8">
+        {[['Rating', numero(j.rating, 1)], ['K/D', numero(j.kd, 2)], ['Win rate', `${numero(j.win_rate)}%`]].map(([titulo, valor]) => (
+          <div key={titulo} className="flex flex-col-reverse">
+            <dt className="text-sm text-suave mt-1">{titulo}</dt>
+            <dd className="placar text-3xl sm:text-4xl">{valor}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 function Placar({ d, doMes }) {
+  const { mvp, worst } = d.highlights;
   return (
     <>
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6">
-        {DESTAQUES.map(([chave, nome, Icone, borda, cor, detalhe]) => {
+      <div className="grid md:grid-cols-2 gap-4 sm:gap-6">
+        <Ponta jogador={mvp} nome={doMes ? 'MVP do mês' : 'MVP da semana'} icone={Crown} cor="text-ouro" fundo="bg-linear-to-br from-ouro/15 to-55% border-ouro/40" />
+        <Ponta jogador={worst} nome={doMes ? 'Fudido do mês' : 'Fudido da semana'} icone={ThumbsDown} cor="text-perda" fundo="" />
+      </div>
+
+      <section aria-label="Destaques" className="painel grid sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 divide-linha">
+        {OUTROS.map(([chave, nome, Icone, detalhe]) => {
           const j = d.highlights[chave];
           return (
-            <div key={chave} className={`bg-[#1f2326] border-t-4 ${borda} rounded-b-xl p-4 sm:p-6 shadow-lg min-w-0`}>
-              <div className={`flex justify-between items-start gap-2 ${cor}`}>
-                <p className="text-xs font-bold uppercase tracking-wider">{nome(doMes)}</p>
-                <Icone className="w-5 h-5 sm:w-7 sm:h-7 shrink-0" />
+            <div key={chave} className="flex items-center gap-4 px-5 py-4 sm:py-5 min-w-0">
+              <Icone className="w-6 h-6 text-marca shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <div className="min-w-0">
+                <h2 className="text-sm text-suave">{nome}</h2>
+                <Jogador id={j.id_player} nick={j.nick} className="block font-semibold break-words" />
+                <p className="text-sm text-suave">{detalhe(j)}</p>
               </div>
-              <Jogador id={j.id_player} nick={j.nick} className="block text-lg sm:text-2xl font-bold text-white mt-1 break-words" />
-              <p className="text-slate-400 text-sm mt-1">{detalhe(j)}</p>
             </div>
           );
         })}
-      </div>
-
-      {Object.keys(d.best_by_class).length > 0 && (
-        <Painel titulo="Melhores por classe">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {CLASSES.filter((c) => d.best_by_class[c]).map((c) => [c, d.best_by_class[c]]).map(([classe, j]) => (
-              <div key={classe} className="bg-[#161a1d] border border-slate-800 rounded-lg p-4 min-w-0">
-                <p className="text-xs font-bold text-slate-300 uppercase"><Classe nome={classe} /></p>
-                <Jogador id={j.id_player} nick={j.nick} tag={j.player_tag} className="block text-lg font-bold text-white mt-2 break-words" />
-                <p className="text-xs text-slate-400 mt-1">Rating {numero(j.rating, 1)} · K/D {numero(j.kd, 2)}</p>
-              </div>
-            ))}
-          </div>
-        </Painel>
-      )}
+      </section>
 
       <Painel titulo="Ranking geral" semMargem>
         <Tabela
@@ -98,14 +110,14 @@ function Placar({ d, doMes }) {
           chave={(j) => j.id_player}
           colunas={[
             { titulo: '#', alinhar: 'left', valor: (j, i) => (
-              <span className="font-bold whitespace-nowrap">
-                {i + 1}{' '}
+              <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                <span className={`placar text-2xl ${i ? '' : 'text-ouro'}`}>{i + 1}</span>
                 {j.posicao_anterior && j.posicao_anterior !== i + 1 && <Variacao valor={j.posicao_anterior - i - 1} />}
               </span>
             ) },
-            { titulo: 'Jogador', alinhar: 'left', valor: (j) => <Jogador id={j.id_player} nick={j.nick} tag={j.player_tag} className="font-bold text-white" /> },
-            { titulo: 'Rating', valor: (j) => <span className="font-bold text-[#ff4655]">{numero(j.rating, 1)}</span> },
-            { titulo: 'K/D', valor: (j) => <span className="font-bold text-white">{numero(j.kd, 2)}</span> },
+            { titulo: 'Jogador', alinhar: 'left', valor: (j) => <Pessoa id={j.id_player} nick={j.nick} tag={j.player_tag} /> },
+            { titulo: 'Rating', valor: (j) => <span className="placar text-2xl">{numero(j.rating, 1)}</span> },
+            { titulo: 'K/D', valor: (j) => <span className="font-semibold">{numero(j.kd, 2)}</span> },
             { titulo: 'Win rate', extra: true, valor: (j) => `${numero(j.win_rate, 1)}%` },
             { titulo: 'Partidas', extra: true, valor: (j) => j.partidas },
             { titulo: 'Vitórias', extra: true, valor: (j) => j.vitorias },
@@ -114,10 +126,22 @@ function Placar({ d, doMes }) {
             { titulo: 'ADR', extra: true, valor: (j) => numero(j.adr) }
           ]}
         />
-        <p className="px-4 py-3 text-xs text-slate-400 border-t border-slate-800">
-          A seta mostra as posições ganhas ou perdidas em relação {doMes ? 'ao mês anterior' : 'à semana anterior'}.
-        </p>
+        <Nota>A seta mostra as posições ganhas ou perdidas em relação {doMes ? 'ao mês anterior' : 'à semana anterior'}.</Nota>
       </Painel>
+
+      {Object.keys(d.best_by_class).length > 0 && (
+        <Painel titulo="Melhores por classe">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            {CLASSES.filter((c) => d.best_by_class[c]).map((c) => [c, d.best_by_class[c]]).map(([classe, j]) => (
+              <div key={classe} className="min-w-0">
+                <h3 className="text-sm text-suave mb-3"><Classe nome={classe} /></h3>
+                <Pessoa id={j.id_player} nick={j.nick} />
+                <p className="text-sm text-suave mt-2">Rating {numero(j.rating, 1)} · K/D {numero(j.kd, 2)}</p>
+              </div>
+            ))}
+          </div>
+        </Painel>
+      )}
     </>
   );
 }

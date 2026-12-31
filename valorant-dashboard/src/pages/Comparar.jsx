@@ -1,7 +1,6 @@
 import { useSearchParams } from 'react-router-dom';
-import { Scale } from 'lucide-react';
 import { Elo } from '../components/Visuais';
-import { Jogador, Painel, Resposta, Selecao, Titulo, Vazio } from '../components/Interface';
+import { Avatar, Jogador, Painel, Resposta, Selecao, Titulo, Vazio } from '../components/Interface';
 import { numero, PERIODOS } from '../formato';
 import { useDados } from '../hooks/useDados';
 
@@ -21,7 +20,7 @@ export default function Comparar() {
   const lista = useDados('/api/jogadores');
   return (
     <>
-      <Titulo icone={Scale} descricao="Escolha dois jogadores para ver os números lado a lado.">Comparar</Titulo>
+      <Titulo descricao="Escolha dois jogadores para ver os números lado a lado.">Comparar</Titulo>
       <Resposta de={lista}>
         {({ eu, jogadores }) => {
           const mudar = (campo, valor) => setParams({ ...Object.fromEntries(params), [campo]: valor }, { replace: true });
@@ -33,9 +32,8 @@ export default function Comparar() {
           if (!outro) return <Vazio>É preciso ter pelo menos dois jogadores cadastrados.</Vazio>;
           return (
             <>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-2 sm:flex gap-2">
                 <Selecao rotulo="Primeiro jogador" valor={a} aoMudar={(v) => mudar('a', v)} opcoes={opcoes} />
-                <span className="text-slate-400">e</span>
                 <Selecao rotulo="Segundo jogador" valor={b} aoMudar={(v) => mudar('b', v)} opcoes={opcoes} />
                 <Selecao rotulo="Período" valor={periodo} aoMudar={(v) => mudar('periodo', v)} opcoes={PERIODOS} />
               </div>
@@ -57,32 +55,48 @@ function Resultado({ caminho }) {
       {({ jogadores: [a, b], juntos }) => (
         <>
           <Painel semMargem>
-            <table className="w-full text-sm sm:text-base tabular-nums table-fixed">
-              <thead className="bg-[#161a1d]">
-                <tr>
+            <table className="w-full tabular-nums table-fixed">
+              <thead>
+                <tr className="border-b border-linha">
                   {[a, null, b].map((j, i) => (j ? (
-                    <th key={j.id_player} scope="col" className="p-4 align-top">
-                      <Jogador id={j.id_player} nick={j.nick} className="font-bold text-white break-words" />
-                      <span className="flex justify-center mt-2 text-xs">{j.rank && <Elo rank={j.rank} />}</span>
+                    <th key={j.id_player} scope="col" className="px-3 py-6 align-top font-normal">
+                      <Avatar nick={j.nick} className="w-14 h-14 text-xl" />
+                      <Jogador id={j.id_player} nick={j.nick} className="block mt-3 text-lg font-semibold break-words" />
+                      {j.rank && (
+                        <span className="flex flex-wrap items-center justify-center gap-1.5 mt-1 text-sm text-suave">
+                          <Elo rank={j.rank} tamanho="w-6 h-6" />{j.rank.tier_name}
+                        </span>
+                      )}
                     </th>
-                  ) : <td key={i} />))}
+                  ) : <td key={i} className="text-center text-suave">contra</td>))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/50">
+              <tbody className="divide-y divide-linha/60">
                 {LINHAS.map(([titulo, campo, casas, sufixo = '']) => {
                   const [x, y] = [a.resumo?.[campo] ?? null, b.resumo?.[campo] ?? null];
                   if (x === null && y === null) return null;
-                  const celula = (v, rival) => (
+                  // As barras crescem do centro para fora, na mesma escala
+                  const maior = Math.max(x ?? 0, y ?? 0) || 1;
+                  const celula = (v, rival, esquerda) => {
                     // Ter mais partidas não é ser melhor, por isso essa linha não tem vencedor
-                    <td className={`p-3 text-center ${campo !== 'partidas' && v !== null && rival !== null && v > rival ? 'text-emerald-400 font-bold' : 'text-slate-300'}`}>
-                      {v === null ? '–' : `${numero(v, casas)}${sufixo}`}
-                    </td>
-                  );
+                    const venceu = campo !== 'partidas' && v !== null && rival !== null && v > rival;
+                    return (
+                      <td className="px-3 sm:px-6 py-3.5">
+                        <span className={`placar block text-2xl sm:text-3xl ${esquerda ? 'text-right' : ''} ${venceu ? 'text-ganho' : ''}`}>
+                          {v === null ? '–' : `${numero(v, casas)}${sufixo}`}
+                          {venceu && <span className="sr-only"> (melhor)</span>}
+                        </span>
+                        <span aria-hidden="true" className={`flex h-1.5 mt-2 rounded-full bg-alto overflow-hidden ${esquerda ? 'justify-end' : ''}`}>
+                          <span className={`rounded-full ${venceu ? 'bg-ganho' : 'bg-apagado'}`} style={{ width: `${((v ?? 0) / maior) * 100}%` }} />
+                        </span>
+                      </td>
+                    );
+                  };
                   return (
                     <tr key={campo}>
-                      {celula(x, y)}
-                      <th scope="row" className="p-3 text-center text-xs sm:text-sm font-medium text-slate-400">{titulo}</th>
-                      {celula(y, x)}
+                      {celula(x, y, true)}
+                      <th scope="row" className="px-1 text-center text-sm sm:text-base font-normal text-suave">{titulo}</th>
+                      {celula(y, x, false)}
                     </tr>
                   );
                 })}
@@ -90,10 +104,16 @@ function Resultado({ caminho }) {
             </table>
           </Painel>
           <Painel titulo="Um com o outro">
-            <ul className="space-y-1 text-slate-300">
-              <li>No mesmo time: {juntos.mesmo_time} partidas e {juntos.vitorias} vitórias.</li>
-              <li>Em times opostos: {a.nick} venceu {juntos.a_venceu} e {b.nick} venceu {juntos.b_venceu}.</li>
-            </ul>
+            <dl className="grid sm:grid-cols-2 gap-6">
+              <div>
+                <dt className="text-suave">No mesmo time</dt>
+                <dd className="mt-1"><span className="placar text-3xl">{juntos.vitorias}</span> {juntos.vitorias === 1 ? 'vitória' : 'vitórias'} em {juntos.mesmo_time} {juntos.mesmo_time === 1 ? 'partida' : 'partidas'}</dd>
+              </div>
+              <div>
+                <dt className="text-suave">Em times opostos</dt>
+                <dd className="mt-1">{a.nick} <span className="placar text-3xl mx-1">{juntos.a_venceu} × {juntos.b_venceu}</span> {b.nick}</dd>
+              </div>
+            </dl>
           </Painel>
         </>
       )}

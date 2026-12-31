@@ -1,9 +1,9 @@
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { Calendar, ChartLine, Link2, Map as IconeMapa, Scale, User } from 'lucide-react';
-import { Agente, Elo, Mapa, SeloAgente } from '../components/Visuais';
-import { Alternar, Painel, Resposta, Selecao, Tabela, Vazio, Variacao } from '../components/Interface';
-import { melhorMapa, projetarElo, resumir } from '../estatisticas';
+import { Link2, Scale } from 'lucide-react';
+import { Agente, Elo, Mapa, AgenteClasse } from '../components/Visuais';
+import { Alternar, Medida, Painel, Resposta, Selecao, Tabela, Vazio, Variacao } from '../components/Interface';
+import { melhorMapa, projetarElo, resumir, TIER_IMORTAL } from '../estatisticas';
 import { CLASSES, comSinal, corResultado, dataHora, numero, PERIODOS, textoSemana } from '../formato';
 import { useDados } from '../hooks/useDados';
 
@@ -40,12 +40,10 @@ function PerfilDe({ id }) {
           <>
             <Cabecalho {...{ profile, rank, elo, proprio: !id }} projecao={inicio === atual && projetarElo(partidas, rank)} />
 
-            <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+            <div className="pt-2 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
               <div>
-                <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-wide uppercase">
-                  {id ? `Desempenho de ${profile.nick}` : 'Seu Desempenho'}
-                </h1>
-                <p className="text-slate-400 mt-1">Semana de {textoSemana(inicio)}, de segunda a domingo</p>
+                <h2 className="text-2xl font-bold tracking-tight">{id ? `A semana de ${profile.nick}` : 'Sua semana'}</h2>
+                <p className="text-suave mt-1">{textoSemana(inicio)}, de segunda a domingo</p>
               </div>
               <div className="flex flex-wrap gap-2">
                 <Selecao
@@ -61,7 +59,7 @@ function PerfilDe({ id }) {
             {partidas.length ? (
               <>
                 <Numeros partidas={partidas} anterior={classe ? null : previous} />
-                <Painel titulo="Kills e mortes por partida" icone={Calendar}>
+                <Painel titulo="Kills e mortes por partida">
                   <Suspense fallback={<Espaco />}><KillsMortes partidas={[...partidas].reverse()} /></Suspense>
                 </Painel>
                 <Historico partidas={partidas} />
@@ -70,7 +68,7 @@ function PerfilDe({ id }) {
               <Vazio>
                 {classe ? `Nenhuma partida de ${classe} nesta semana.` : 'Nenhuma partida registrada nesta semana.'}
                 {!classe && inicio === atual && passadas[0] && (
-                  <button type="button" onClick={() => mudarSemana(passadas[0])} className="block mx-auto mt-3 text-[#ff4655] font-semibold hover:underline">
+                  <button type="button" onClick={() => mudarSemana(passadas[0])} className="block mx-auto mt-3 text-texto font-semibold underline underline-offset-4 decoration-marca decoration-2">
                     Ver a semana de {textoSemana(passadas[0])}
                   </button>
                 )}
@@ -101,56 +99,102 @@ function Cabecalho({ profile, rank, elo, projecao, proprio }) {
   const aoVivo = elo.dados?.ao_vivo;
 
   return (
-    <section className="bg-[#1f2326] rounded-xl border border-slate-800 shadow-lg flex flex-col md:flex-row items-center justify-between p-4 sm:p-6 gap-6">
-      <div className="flex flex-col sm:flex-row items-center gap-5 text-center sm:text-left min-w-0">
-        {profile.card_url && <img src={profile.card_url} alt="" className="h-20 w-44 object-cover rounded-lg border border-slate-700" />}
-        <div className="min-w-0">
-          <p className="text-2xl font-bold text-white break-words">
-            {profile.nick}<span className="text-slate-500 text-lg font-normal">#{profile.tag}</span>
-          </p>
-          <div className="flex items-center justify-center sm:justify-start gap-2.5 mt-2 text-sm min-h-8">
-            {rank ? (
-              <>
-                <Elo rank={rank} />
-                <span className="text-white font-semibold">{rank.tier_name} · {rank.rr ?? 0} RR</span>
-                {!elo.carregando && !aoVivo && <span className="text-slate-400">(último conhecido)</span>}
-              </>
-            ) : (
-              <span className="text-slate-400">{elo.dados || elo.erro ? 'Elo indisponível no momento' : 'Buscando o elo...'}</span>
-            )}
+    <section className="painel overflow-hidden relative">
+      {profile.card_url && (
+        <img
+          src={profile.card_url}
+          alt=""
+          className="w-full h-32 object-cover mask-b-from-40% md:absolute md:right-0 md:inset-y-0 md:h-full md:w-3/5 md:mask-b-from-100% md:mask-l-from-30%"
+        />
+      )}
+      <div className={`relative p-5 sm:p-8 ${profile.card_url ? 'pt-2 sm:pt-4 md:pt-8 md:max-w-[62%]' : ''}`}>
+        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight break-words">
+          {profile.nick}<span className="text-suave text-xl font-normal">#{profile.tag}</span>
+        </h1>
+
+        {rank ? (
+          <div className="flex items-center gap-4 mt-5 max-w-sm">
+            <Elo rank={rank} tamanho="w-14 h-14" />
+            <div className="grow">
+              <p className="flex items-baseline justify-between gap-3">
+                <span className="text-lg font-semibold">{rank.tier_name}</span>
+                <span className="text-suave"><span className="placar text-2xl text-texto">{rank.rr ?? 0}</span> RR</span>
+              </p>
+              {rank.tier < TIER_IMORTAL && (
+                <span aria-hidden="true" className="block h-1.5 mt-1.5 rounded-full bg-alto overflow-hidden">
+                  <span className="block h-full rounded-full bg-marca" style={{ width: `${Math.min(100, rank.rr ?? 0)}%` }} />
+                </span>
+              )}
+            </div>
           </div>
-          <div className="flex justify-center sm:justify-start gap-4 mt-2 text-sm text-slate-400">
-            <button type="button" onClick={copiar} className="inline-flex items-center gap-1.5 hover:text-white">
-              <Link2 className="w-4 h-4" />{copiado ? 'Link copiado' : 'Copiar link'}
-            </button>
-            <Link to={proprio ? `/comparar?a=${profile.id_player}` : `/comparar?b=${profile.id_player}`} className="inline-flex items-center gap-1.5 hover:text-white">
-              <Scale className="w-4 h-4" />Comparar
-            </Link>
-          </div>
+        ) : (
+          <p className="text-suave mt-5">{elo.dados || elo.erro ? 'Elo indisponível no momento' : 'Buscando o elo...'}</p>
+        )}
+
+        <div className="mt-4 min-h-6 text-suave max-w-md">
+          {rank && !elo.carregando && !aoVivo && <p>Último elo conhecido.</p>}
+          {projecao && (
+            <p>
+              <strong className="font-semibold text-texto">
+                {projecao.faltam ? `Cerca de ${projecao.faltam} ${projecao.faltam === 1 ? 'partida' : 'partidas'} para subir` : 'Nesse ritmo, não sobe de elo'}
+              </strong>
+              , com {projecao.real ? 'média' : 'média estimada'} de{' '}
+              <span className={projecao.media > 0 ? 'text-ganho' : 'text-perda'}>{comSinal(projecao.media, 1)} RR</span> por partida na semana.
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-3 mt-6">
+          <button type="button" onClick={copiar} className={ACAO}>
+            <Link2 className="w-4 h-4" aria-hidden="true" />{copiado ? 'Link copiado' : 'Copiar link'}
+          </button>
+          <Link to={proprio ? `/comparar?a=${profile.id_player}` : `/comparar?b=${profile.id_player}`} className={ACAO}>
+            <Scale className="w-4 h-4" aria-hidden="true" />Comparar
+          </Link>
         </div>
       </div>
-
-      {projecao && (
-        <div className={`px-4 py-3 rounded-lg border text-center md:text-right ${
-          projecao.faltam ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-red-500/10 border-red-500/30 text-red-400'
-        }`}>
-          <p className="text-xs uppercase font-bold tracking-wider">Projeção de elo</p>
-          <p className="text-base font-bold text-white mt-0.5">
-            {projecao.faltam ? `Cerca de ${projecao.faltam} ${projecao.faltam === 1 ? 'partida' : 'partidas'} para subir` : 'Nesse ritmo, não sobe de elo'}
-          </p>
-          <p className="text-xs">
-            {projecao.real ? 'Média' : 'Média estimada'} de {comSinal(projecao.media, 1)} RR por partida na semana
-          </p>
-        </div>
-      )}
     </section>
+  );
+}
+
+const ACAO = 'inline-flex items-center gap-2 rounded-[0.625rem] border border-linha bg-painel/80 px-4 py-2 text-sm font-medium hover:border-apagado transition-colors';
+
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+/** Uma marca por partida, da mais antiga para a mais nova: vitória sobe, derrota desce. */
+function Sequencia({ partidas }) {
+  const conta = (resultado) => partidas.filter((p) => p.result === resultado).length;
+  const [v, d, e] = ['Vitória', 'Derrota', 'Empate'].map(conta);
+  return (
+    <div className="p-5 sm:p-6 flex flex-wrap items-center justify-between gap-x-10 gap-y-5">
+      <p>
+        <span className="placar text-5xl sm:text-6xl">{plural(partidas.length, 'partida', 'partidas')}</span>
+        <span className="block text-suave mt-2">
+          <span className="text-ganho">{plural(v, 'vitória', 'vitórias')}</span>, <span className="text-perda">{plural(d, 'derrota', 'derrotas')}</span>
+          {e > 0 && ` e ${plural(e, 'empate', 'empates')}`}
+        </span>
+      </p>
+      <div className="flex flex-wrap gap-1.5">
+        {[...partidas].reverse().map((p) => (
+          <Link
+            key={p.match_id}
+            to={`/partida/${p.match_id}`}
+            title={`${p.result || 'Sem resultado'} em ${p.map}`}
+            aria-label={`${p.result || 'Sem resultado'} em ${p.map}`}
+            className="group flex w-4 h-14 rounded bg-fundo/60 hover:bg-alto"
+          >
+            <span className={`w-full rounded ${{ 'Vitória': 'h-1/2 self-start bg-ganho', 'Derrota': 'h-1/2 self-end bg-perda' }[p.result] || 'h-1 self-center bg-apagado'}`} />
+          </Link>
+        ))}
+      </div>
+    </div>
   );
 }
 
 function Numeros({ partidas, anterior }) {
   const atual = resumir(partidas);
   const mapa = melhorMapa(partidas);
-  const cartoes = [
+  const itens = [
     ['K/D', 'kd', 2],
     ['Win rate', 'win_rate', 1, '%'],
     ['Headshot', 'hs_medio', 1, '%'],
@@ -161,71 +205,62 @@ function Numeros({ partidas, anterior }) {
   ].filter(([, campo]) => atual[campo] !== null);
 
   return (
-    <div className="space-y-2">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-        <Cartao titulo="Partidas" valor={partidas.length} variacao={anterior && <span className="text-xs text-slate-400">{anterior.partidas} na semana anterior</span>} />
-        {cartoes.map(([titulo, campo, casas, sufixo = '']) => (
-          <Cartao
-            key={titulo}
-            titulo={titulo}
-            valor={`${numero(atual[campo], casas)}${sufixo}`}
-            variacao={anterior?.[campo] !== null && anterior && <Variacao valor={atual[campo] - anterior[campo]} casas={casas} />}
-          />
+    <section aria-label="Resumo da semana" className="painel overflow-hidden">
+      <Sequencia partidas={partidas} />
+      <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-px bg-linha border-y border-linha">
+        {itens.map(([titulo, campo, casas, sufixo = '']) => (
+          <div key={titulo} className="bg-painel px-5 sm:px-6 py-5 min-w-0">
+            <dt className="text-sm text-suave">{titulo}</dt>
+            <dd className="placar text-4xl mt-2">{numero(atual[campo], casas)}{sufixo}</dd>
+            {anterior && anterior[campo] !== null && <dd className="mt-2"><Variacao valor={atual[campo] - anterior[campo]} casas={casas} /></dd>}
+          </div>
         ))}
-        <Cartao
-          titulo="Melhor mapa"
-          valor={mapa ? <span className="text-base sm:text-lg"><Mapa nome={mapa.nome} tamanho="w-12 h-8" /></span> : '–'}
-          variacao={<span className="text-xs text-slate-400">{mapa ? `${numero(mapa.taxa)}% em ${mapa.partidas} partidas` : 'Vença em um mapa jogado 2+ vezes'}</span>}
-        />
+      </dl>
+      <div className="px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-x-8 gap-y-2 text-sm text-suave">
+        {mapa
+          ? <p className="flex flex-wrap items-center gap-x-2 gap-y-1">Melhor mapa: <strong className="font-semibold text-texto"><Mapa nome={mapa.nome} /></strong> {numero(mapa.taxa)}% de vitórias em {mapa.partidas} partidas</p>
+          : <p>Vença em um mapa jogado 2 vezes ou mais para ver o seu melhor mapa.</p>}
+        {anterior && <p>As setas comparam com a semana anterior ({plural(anterior.partidas, 'partida', 'partidas')}).</p>}
       </div>
-      {anterior && <p className="text-xs text-slate-400">As setas comparam com a semana anterior.</p>}
-    </div>
+    </section>
   );
 }
-
-const Cartao = ({ titulo, valor, variacao }) => (
-  <div className="bg-[#1f2326] border-t-4 border-t-[#ff4655] rounded-b-xl shadow-lg p-4 min-w-0">
-    <p className="text-slate-400 text-xs sm:text-sm font-medium uppercase tracking-wider">{titulo}</p>
-    <p className="text-2xl sm:text-3xl font-bold text-white mt-1">{valor}</p>
-    <div className="mt-1 min-h-5">{variacao}</div>
-  </div>
-);
 
 function Historico({ partidas }) {
   const temRr = partidas.some((p) => p.rr !== null);
   return (
-    <Painel titulo="Histórico de partidas" icone={User} semMargem>
+    <Painel titulo="Histórico de partidas" semMargem>
       <Tabela
         linhas={partidas}
         chave={(p) => p.match_id}
         colunas={[
           { titulo: 'Data', alinhar: 'left', extra: true, valor: (p) => {
             const [data, hora] = dataHora(p.date);
-            return <Link to={`/partida/${p.match_id}`} className="hover:text-white whitespace-nowrap">{data} <span className="text-slate-500">{hora}</span></Link>;
+            return <Link to={`/partida/${p.match_id}`} className="hover:underline underline-offset-4 whitespace-nowrap">{data} <span className="text-suave">{hora}</span></Link>;
           } },
           { titulo: 'Partida', alinhar: 'left', valor: (p) => (
-            <Link to={`/partida/${p.match_id}`} className="inline-flex items-center gap-2 text-white font-medium hover:text-[#ff4655]">
-              <Agente nome={p.agent} tamanho="w-7 h-7 md:hidden" rotulo={false} />
+            <Link to={`/partida/${p.match_id}`} className="inline-flex items-center gap-2 align-middle font-medium hover:underline underline-offset-4">
+              <span className="md:hidden"><Agente nome={p.agent} tamanho="w-8 h-8" rotulo={false} /></span>
               <span>
                 <Mapa nome={p.map} />
-                <span className="block text-xs text-slate-500 md:hidden">{dataHora(p.date)[0].slice(0, 5)} às {dataHora(p.date)[1]}</span>
+                <span className="block text-sm text-suave md:hidden">{dataHora(p.date)[0].slice(0, 5)} às {dataHora(p.date)[1]}</span>
               </span>
             </Link>
           ) },
-          { titulo: 'Agente', alinhar: 'left', extra: true, valor: (p) => <SeloAgente nome={p.agent} classe={p.class} /> },
+          { titulo: 'Agente', alinhar: 'left', extra: true, valor: (p) => <AgenteClasse nome={p.agent} classe={p.class} /> },
           { titulo: 'Resultado', valor: (p) => (
-            <span className={`font-bold ${corResultado(p.result)}`}>
+            <span className={`font-semibold ${corResultado(p.result)}`}>
               {p.result || '–'}
-              {temRr && p.rr !== null && <span className="block text-xs font-semibold">{comSinal(p.rr)} RR</span>}
+              {temRr && p.rr !== null && <span className="block text-sm font-medium">{comSinal(p.rr)} RR</span>}
             </span>
           ) },
           { titulo: 'K/D/A', valor: (p) => (
-            <span className="whitespace-nowrap text-white font-semibold">
+            <span className="whitespace-nowrap font-semibold">
               {p.kills}/{p.deaths}{p.assists !== null && `/${p.assists}`}
             </span>
           ) },
           { titulo: 'K/D', extra: true, valor: (p) => (
-            <span className={`font-bold ${p.kills >= p.deaths ? 'text-emerald-400' : 'text-red-400'}`}>{numero(p.deaths ? p.kills / p.deaths : p.kills, 2)}</span>
+            <span className={`font-semibold ${p.kills >= p.deaths ? 'text-ganho' : 'text-perda'}`}>{numero(p.deaths ? p.kills / p.deaths : p.kills, 2)}</span>
           ) },
           { titulo: 'HS', extra: true, valor: (p) => `${numero(p.headshot_percent, 1)}%` },
           { titulo: 'ACS', alinhar: 'right', extra: true, valor: (p) => numero(p.rounds ? p.score / p.rounds : null) },
@@ -243,7 +278,6 @@ function Evolucao({ id }) {
   return (
     <Painel
       titulo="Evolução do elo"
-      icone={ChartLine}
       acao={pontos.length > 1 && <Alternar valor={visao} aoMudar={setVisao} opcoes={[['elo', 'Elo'], ['saldo', 'RR por semana']]} />}
     >
       <Resposta de={resposta}>
@@ -252,7 +286,7 @@ function Evolucao({ id }) {
             {visao === 'elo' ? <EvolucaoElo pontos={pontos} /> : <SaldoSemanal semanas={semanas} />}
           </Suspense>
         ) : (
-          <p className="text-center text-slate-400">O gráfico aparece depois das próximas partidas ranqueadas.</p>
+          <p className="text-center text-suave">O gráfico aparece depois das próximas partidas ranqueadas.</p>
         ))}
       </Resposta>
     </Painel>
@@ -266,7 +300,6 @@ function Rendimento({ id }) {
   return (
     <Painel
       titulo="Rendimento por mapa e agente"
-      icone={IconeMapa}
       semMargem
       acao={
         <div className="flex flex-wrap gap-2">
@@ -282,16 +315,16 @@ function Rendimento({ id }) {
             chave={(l) => l.nome}
             colunas={[
               { titulo: visao === 'mapas' ? 'Mapa' : 'Agente', alinhar: 'left', valor: (l) => (
-                <span className="text-white font-medium">{visao === 'mapas' ? <Mapa nome={l.nome} /> : <Agente nome={l.nome} />}</span>
+                <span className="font-medium">{visao === 'mapas' ? <Mapa nome={l.nome} /> : <Agente nome={l.nome} />}</span>
               ) },
               { titulo: 'Partidas', valor: (l) => l.partidas },
-              { titulo: 'Win rate', valor: (l) => `${numero(l.win_rate, 1)}%` },
+              { titulo: 'Win rate', valor: (l) => <Medida parte={l.win_rate / 100}>{numero(l.win_rate, 1)}%</Medida> },
               { titulo: 'K/D', valor: (l) => numero(l.kd, 2) },
               { titulo: 'HS', extra: true, valor: (l) => `${numero(l.hs_medio, 1)}%` },
               { titulo: 'ACS', extra: true, valor: (l) => numero(l.acs) }
             ]}
           />
-        ) : <p className="p-6 text-center text-slate-400">Nenhuma partida neste período.</p>)}
+        ) : <p className="p-6 text-center text-suave">Nenhuma partida neste período.</p>)}
       </Resposta>
     </Painel>
   );

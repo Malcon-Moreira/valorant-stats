@@ -3,30 +3,24 @@ import { ArrowDown, ArrowUp } from 'lucide-react';
 import { comSinal } from '../formato';
 import { useDemora } from '../hooks/useDemora';
 
-export function Titulo({ icone: Icone, children, descricao, acao }) {
+export function Titulo({ children, descricao, acao }) {
   return (
     <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
       <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-wide uppercase flex items-center gap-3">
-          {Icone && <Icone className="text-[#ff4655] shrink-0" />}
-          {children}
-        </h1>
-        {descricao && <p className="text-slate-400 mt-1">{descricao}</p>}
+        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">{children}</h1>
+        {descricao && <p className="text-suave mt-2 max-w-prose">{descricao}</p>}
       </div>
       {acao}
     </div>
   );
 }
 
-export function Painel({ titulo, icone: Icone, acao, children, semMargem = false }) {
+export function Painel({ titulo, acao, children, semMargem = false }) {
   return (
-    <section className="bg-[#1f2326] rounded-xl shadow-lg border border-slate-800 overflow-hidden min-w-0">
+    <section className="painel overflow-hidden min-w-0">
       {titulo && (
-        <div className="px-4 sm:px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
-            {Icone && <Icone className="w-5 h-5 text-[#ff4655] shrink-0" />}
-            {titulo}
-          </h2>
+        <div className={`px-4 sm:px-6 pt-5 flex flex-wrap items-center justify-between gap-3 ${semMargem ? 'pb-3' : ''}`}>
+          <h2 className="text-lg font-semibold">{titulo}</h2>
           {acao}
         </div>
       )}
@@ -36,16 +30,14 @@ export function Painel({ titulo, icone: Icone, acao, children, semMargem = false
 }
 
 export const Vazio = ({ children }) => (
-  <p className="bg-[#1f2326] rounded-xl p-8 border border-slate-800 text-center text-slate-400">{children}</p>
+  <div className="painel px-6 py-12 text-center text-suave">{children}</div>
 );
 
 export function Erro({ erro, tentarDeNovo }) {
   return (
-    <div role="alert" className="bg-[#1f2326] rounded-xl p-8 border border-red-500/40 text-center space-y-4">
-      <p className="text-slate-200">{erro.message}</p>
-      <button type="button" onClick={tentarDeNovo} className="bg-[#ff4655] hover:bg-[#e03e4b] text-white font-semibold px-4 py-2 rounded-lg">
-        Tentar de novo
-      </button>
+    <div role="alert" className="painel px-6 py-12 text-center space-y-5">
+      <p>{erro.message}</p>
+      <button type="button" onClick={tentarDeNovo} className="botao">Tentar de novo</button>
     </div>
   );
 }
@@ -53,9 +45,12 @@ export function Erro({ erro, tentarDeNovo }) {
 export function Carregando() {
   const demorou = useDemora(true);
   return (
-    <p role="status" className="bg-[#1f2326] rounded-xl p-8 border border-slate-800 text-center text-slate-400 animate-pulse">
-      {demorou ? 'Acordando o servidor. Isso pode levar um minuto...' : 'Carregando...'}
-    </p>
+    <div role="status" className="painel p-6 space-y-4">
+      <p className="text-suave">{demorou ? 'Acordando o servidor. Isso pode levar um minuto...' : 'Carregando...'}</p>
+      <div aria-hidden="true" className="space-y-3 animate-pulse">
+        {['w-1/3', 'w-full', 'w-5/6', 'w-2/3'].map((largura) => <div key={largura} className={`h-4 rounded bg-alto ${largura}`} />)}
+      </div>
+    </div>
   );
 }
 
@@ -63,9 +58,9 @@ export function Carregando() {
 export function Resposta({ de: { dados, erro, carregando, tentarDeNovo }, children }) {
   if (!dados) return erro ? <Erro {...{ erro, tentarDeNovo }} /> : <Carregando />;
   return (
-    <div aria-busy={carregando} className={`space-y-6 sm:space-y-8 transition-opacity ${carregando ? 'opacity-50' : ''}`}>
+    <div aria-busy={carregando} className={`space-y-6 transition-opacity ${carregando ? 'opacity-50' : ''}`}>
       {erro && (
-        <p role="alert" className="text-sm text-amber-300">
+        <p role="alert" className="text-sm text-ouro">
           Não deu para atualizar agora; estes são os últimos dados carregados.{' '}
           <button type="button" onClick={tentarDeNovo} className="underline font-semibold">Tentar de novo</button>
         </p>
@@ -81,7 +76,7 @@ export function Selecao({ rotulo, valor, aoMudar, opcoes, className = '' }) {
       aria-label={rotulo}
       value={valor}
       onChange={(e) => aoMudar(e.target.value)}
-      className={`bg-[#1f2326] border border-slate-700 rounded-lg px-3 py-2 text-sm font-semibold text-white cursor-pointer max-w-full ${className}`}
+      className={`selecao text-sm font-medium cursor-pointer max-w-full ${className}`}
     >
       {opcoes.map(([v, texto]) => <option key={v} value={v}>{texto}</option>)}
     </select>
@@ -90,15 +85,15 @@ export function Selecao({ rotulo, valor, aoMudar, opcoes, className = '' }) {
 
 export function Alternar({ valor, aoMudar, opcoes }) {
   return (
-    <div className="flex items-center bg-[#1f2326] p-1 rounded-lg border border-slate-800 w-fit">
+    <div className="flex items-center bg-fundo p-1 rounded-[0.625rem] border border-linha w-fit">
       {opcoes.map(([v, texto]) => (
         <button
           key={v}
           type="button"
           aria-pressed={v === valor}
           onClick={() => aoMudar(v)}
-          className={`px-4 py-2 rounded-md text-sm font-semibold transition-colors ${
-            v === valor ? 'bg-[#ff4655] text-white' : 'text-slate-400 hover:text-white'
+          className={`px-3.5 py-1.5 rounded-md text-sm font-medium transition-colors ${
+            v === valor ? 'bg-alto text-texto' : 'text-suave hover:text-texto'
           }`}
         >
           {texto}
@@ -112,21 +107,53 @@ export function Alternar({ valor, aoMudar, opcoes }) {
 export function Variacao({ valor, casas = 0, sufixo = '' }) {
   if (valor === null || valor === undefined || Number.isNaN(valor)) return null;
   const arredondado = Number(valor.toFixed(casas));
-  if (!arredondado) return <span className="text-xs text-slate-400">igual</span>;
+  if (!arredondado) return <span className="text-sm text-suave">igual</span>;
   const Seta = arredondado > 0 ? ArrowUp : ArrowDown;
   return (
-    <span className={`inline-flex items-center gap-0.5 text-xs font-semibold ${arredondado > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-      <Seta className="w-3 h-3" aria-hidden="true" />
+    <span className={`inline-flex items-center gap-0.5 text-sm font-medium ${arredondado > 0 ? 'text-ganho' : 'text-perda'}`}>
+      <Seta className="w-3.5 h-3.5" aria-hidden="true" />
       {comSinal(arredondado, casas)}{sufixo}
     </span>
   );
 }
 
+// Tons escuros o bastante para a inicial clara ser legível
+const CORES = ['#8a3644', '#2f5f8a', '#2c6b5c', '#7a5a22', '#644a86', '#80492f', '#3f6273'];
+
+/** Círculo com a inicial. A cor vem do nick, então cada pessoa tem sempre a mesma. */
+export function Avatar({ nick = '', className = 'w-9 h-9 text-sm' }) {
+  const soma = [...nick].reduce((total, letra) => (total ^ letra.codePointAt(0)) * 16777619 >>> 0, 2166136261) >>> 8;
+  const inicial = [...nick].find((letra) => /[\p{L}\p{N}]/u.test(letra)) || '?';
+  return (
+    <span aria-hidden="true" style={{ background: CORES[soma % CORES.length] }} className={`inline-grid place-items-center shrink-0 rounded-full font-semibold text-texto uppercase ${className}`}>
+      {inicial}
+    </span>
+  );
+}
+
 export const Jogador = ({ id, nick, tag, className = '' }) => {
-  const nome = <>{nick}{tag && <span className="text-slate-500 font-normal">#{tag}</span>}</>;
+  const nome = <>{nick}{tag && <span className="text-apagado font-normal">#{tag}</span>}</>;
   if (!id) return <span className={className}>{nome}</span>;
-  return <Link to={`/jogador/${id}`} className={`hover:text-[#ff4655] transition-colors ${className}`}>{nome}</Link>;
+  return <Link to={`/jogador/${id}`} className={`hover:underline underline-offset-4 decoration-marca decoration-2 ${className}`}>{nome}</Link>;
 };
+
+/** Avatar e nome lado a lado, para listas. */
+export const Pessoa = ({ id, nick, tag }) => (
+  <span className="inline-flex items-center gap-3 min-w-0 align-middle">
+    <Avatar nick={nick} />
+    <Jogador id={id} nick={nick} tag={tag} className="font-semibold text-texto break-words min-w-0" />
+  </span>
+);
+
+/** Valor com uma barra embaixo; `parte` vai de 0 a 1. */
+export const Medida = ({ children, parte, cor = 'bg-ganho', className = '' }) => (
+  <span className={`inline-block align-middle w-16 sm:w-20 ${className}`}>
+    <span className="block font-semibold text-texto">{children}</span>
+    <span aria-hidden="true" className="block h-1 mt-1.5 rounded-full bg-alto overflow-hidden">
+      <span className={`block h-full rounded-full ${cor}`} style={{ width: `${Math.min(1, Math.max(0, parte)) * 100}%` }} />
+    </span>
+  </span>
+);
 
 /**
  * Tabela com rolagem própria. Cada coluna: { titulo, valor(linha, i), alinhar, extra }.
@@ -134,18 +161,18 @@ export const Jogador = ({ id, nick, tag, className = '' }) => {
  */
 export function Tabela({ colunas, linhas, chave }) {
   const classe = ({ alinhar = 'center', extra }) =>
-    `px-3 sm:px-4 py-3 ${{ left: 'text-left', center: 'text-center', right: 'text-right' }[alinhar]} ${extra ? 'hidden md:table-cell' : ''}`;
+    `px-3 first:pl-4 last:pr-4 sm:first:pl-6 sm:last:pr-6 py-3 ${{ left: 'text-left', center: 'text-center', right: 'text-right' }[alinhar]} ${extra ? 'hidden md:table-cell' : ''}`;
   return (
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse text-sm tabular-nums">
+      <table className="w-full border-collapse text-sm sm:text-[0.9375rem] tabular-nums">
         <thead>
-          <tr className="bg-[#161a1d] text-slate-400 uppercase tracking-wider text-xs sm:text-sm">
+          <tr className="text-suave text-sm border-b border-linha">
             {colunas.map((c) => <th key={c.titulo} scope="col" className={`${classe(c)} font-medium`}>{c.titulo}</th>)}
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-800/50 text-slate-300">
+        <tbody className="divide-y divide-linha/60">
           {linhas.map((l, i) => (
-            <tr key={chave(l, i)} className="hover:bg-slate-800/30 transition-colors">
+            <tr key={chave(l, i)} className="hover:bg-alto/50 transition-colors">
               {colunas.map((c) => <td key={c.titulo} className={classe(c)}>{c.valor(l, i)}</td>)}
             </tr>
           ))}
@@ -154,3 +181,6 @@ export function Tabela({ colunas, linhas, chave }) {
     </div>
   );
 }
+
+/** Explicação no rodapé de uma tabela. */
+export const Nota = ({ children }) => <p className="px-4 sm:px-6 py-4 text-sm text-suave border-t border-linha">{children}</p>;

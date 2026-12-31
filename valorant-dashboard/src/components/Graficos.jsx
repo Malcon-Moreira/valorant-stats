@@ -4,8 +4,8 @@ import {
 import { chaveDe, useAssets } from '../hooks/useValorantAssets';
 import { comSinal, dataHora, textoSemana } from '../formato';
 
-const EIXO = { stroke: '#94a3b8', fontSize: 12, tickLine: false, axisLine: false };
-const GRADE = <CartesianGrid stroke="#2d3748" vertical={false} />;
+const EIXO = { stroke: '#a3afb9', fontSize: 13, tickLine: false, axisLine: false };
+const GRADE = <CartesianGrid stroke="#2a3743" vertical={false} />;
 const VERMELHO = '#ff4655';
 const AZUL = '#3987e5';
 const MARGEM = { top: 10, right: 8, left: -16, bottom: 0 };
@@ -13,7 +13,7 @@ const MARGEM = { top: 10, right: 8, left: -16, bottom: 0 };
 function Dica({ active, payload, children }) {
   if (!active || !payload?.length) return null;
   return (
-    <div className="bg-[#0f1923] border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 shadow-xl">
+    <div className="bg-fundo border border-linha rounded-lg px-3.5 py-2.5 text-sm shadow-xl">
       {children(payload[0].payload)}
     </div>
   );
@@ -37,13 +37,13 @@ export function KillsMortes({ partidas }) {
         <Tooltip cursor={{ fill: '#ffffff0d' }} content={
           <Dica>{(p) => (
             <>
-              <strong className="text-white block">{p.agent} em {p.map}</strong>
-              <span className="block text-slate-400">{dataHora(p.date).join(' ')} · {p.result}</span>
+              <strong className="block">{p.agent} em {p.map}</strong>
+              <span className="block text-suave">{dataHora(p.date).join(' ')} · {p.result}</span>
               {p.kills} kills · {p.deaths} mortes
             </>
           )}</Dica>
         } />
-        <Legend formatter={(nome) => <span className="text-slate-300 text-sm">{nome}</span>} />
+        <Legend formatter={(nome) => <span className="text-suave text-sm">{nome}</span>} />
         <Bar dataKey="Kills" fill={VERMELHO} radius={[4, 4, 0, 0]} maxBarSize={24} isAnimationActive={false} />
         <Bar dataKey="Mortes" fill={AZUL} radius={[4, 4, 0, 0]} maxBarSize={24} isAnimationActive={false} />
       </BarChart>
@@ -65,15 +65,15 @@ export function EvolucaoElo({ pontos }) {
 
   return (
     <ResponsiveContainer width="100%" height={280}>
-      <LineChart data={pontos} margin={{ ...MARGEM, left: 24 }}>
+      <LineChart data={pontos} margin={{ ...MARGEM, left: 0 }}>
         {GRADE}
         <XAxis dataKey="data" {...EIXO} tickFormatter={(d) => dataHora(d)[0].slice(0, 5)} minTickGap={40} />
-        <YAxis {...EIXO} domain={[inicio, fim]} ticks={divisoes} tickFormatter={nome} />
+        <YAxis {...EIXO} width={84} domain={[inicio, fim]} ticks={divisoes} tickFormatter={nome} />
         <Tooltip content={
           <Dica>{(p) => (
             <>
-              <strong className="text-white block">{p.tier_nome} · {p.rr} RR</strong>
-              <span className="text-slate-400">{dataHora(p.data).join(' ')}</span>
+              <strong className="block">{p.tier_nome} · {p.rr} RR</strong>
+              <span className="text-suave">{dataHora(p.data).join(' ')}</span>
               {p.mudanca !== null && <span className="block">{comSinal(p.mudanca)} RR na partida</span>}
             </>
           )}</Dica>
@@ -91,12 +91,12 @@ export function SaldoSemanal({ semanas }) {
         {GRADE}
         <XAxis dataKey="semana" {...EIXO} tickFormatter={(s) => textoSemana(s).slice(0, 5)} />
         <YAxis {...EIXO} />
-        <ReferenceLine y={0} stroke="#64748b" />
+        <ReferenceLine y={0} stroke="#84929e" />
         <Tooltip cursor={{ fill: '#ffffff0d' }} content={
           <Dica>{(s) => (
             <>
-              <strong className="text-white block">{comSinal(s.saldo)} RR</strong>
-              <span className="text-slate-400">{textoSemana(s.semana)} · {s.partidas} partidas</span>
+              <strong className="block">{comSinal(s.saldo)} RR</strong>
+              <span className="text-suave">{textoSemana(s.semana)} · {s.partidas} partidas</span>
             </>
           )}</Dica>
         } />

@@ -39,7 +39,7 @@ export function melhorMapa(partidas, minimo = 2) {
 }
 
 // A partir do Imortal o RR não zera a cada 100
-const TIER_IMORTAL = 24;
+export const TIER_IMORTAL = 24;
 
 export function projetarElo(partidas, rank) {
   if (!partidas.length || !rank?.tier || rank.tier >= TIER_IMORTAL) return null;

@@ -1,1 +1,72 @@
 @import "tailwindcss";
+@import "@fontsource-variable/figtree/wght.css";
+@import "@fontsource/barlow-condensed/latin-600.css";
+
+/* Cores e fontes do site. Para mudar o visual, mude aqui. */
+@theme {
+  --font-sans: "Figtree Variable", system-ui, sans-serif;
+  /* Só para números grandes, como em um placar */
+  --font-placar: "Barlow Condensed", "Figtree Variable", sans-serif;
+
+  --color-fundo: #0d141b;
+  --color-painel: #16202a;
+  --color-alto: #1f2b37;
+  --color-linha: #2a3743;
+
+  --color-texto: #ece8e1;
+  --color-suave: #a3afb9;
+  --color-apagado: #84929e;
+
+  --color-marca: #ff4655;
+  /* Fundo de botão: escuro o bastante para o texto branco ser legível */
+  --color-marca-forte: #d4303f;
+
+  --color-ganho: #4fd1ae;
+  --color-perda: #ff8a85;
+  --color-ouro: #ecc46c;
+}
+
+@layer base {
+  html { color-scheme: dark; background: var(--color-fundo); }
+  body { font-family: var(--font-sans); color: var(--color-texto); -webkit-font-smoothing: antialiased; }
+  h1, h2 { text-wrap: balance; }
+  button:not(:disabled) { cursor: pointer; }
+  ::selection { background: var(--color-marca-forte); color: #fff; }
+  :focus-visible { outline: 2px solid var(--color-texto); outline-offset: 2px; }
+}
+
+@utility painel {
+  background: var(--color-painel);
+  border: 1px solid var(--color-linha);
+  border-radius: 1rem;
+}
+
+@utility placar {
+  font-family: var(--font-placar);
+  font-weight: 600;
+  line-height: 1;
+}
+
+@utility botao {
+  background: var(--color-marca-forte);
+  color: #fff;
+  font-weight: 600;
+  border-radius: 0.625rem;
+  padding: 0.625rem 1.25rem;
+  transition: background-color 150ms;
+  &:hover { background: #bd2735; }
+  &:disabled { opacity: 0.55; cursor: not-allowed; }
+}
+
+@utility selecao {
+  appearance: none;
+  background: var(--color-painel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23a3afb9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 0.75rem center;
+  border: 1px solid var(--color-linha);
+  border-radius: 0.625rem;
+  padding: 0.5rem 2.25rem 0.5rem 0.875rem;
+  &:hover { border-color: var(--color-apagado); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+}
