@@ -1,109 +1,63 @@
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 
-const CACHE_KEY = 'valostats_valorant_api_v1';
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CHAVE = 'valostats_imagens_v2';
+const VALIDADE_MS = 7 * 24 * 60 * 60 * 1000;
+const VAZIO = { agents: {}, roles: {}, maps: {}, tiers: {} };
+const API = 'https://valorant-api.com/v1';
 
-export function useValorantAssets() {
-  const [assets, setAssets] = useState({
-    agents: {},
-    roles: {},
-    maps: {},
-    tiers: {},
-    loaded: false
+export const Assets = createContext(VAZIO);
+export const chaveDe = (nome) => String(nome || '').toLowerCase().trim();
+export const useAssets = () => useContext(Assets);
+
+function montar(agentes, mapas, elos) {
+  const assets = { agents: {}, roles: {}, maps: {}, tiers: {} };
+  agentes.forEach(({ displayName, displayIcon, role }) => {
+    assets.agents[chaveDe(displayName)] = { name: displayName, icon: displayIcon };
+    if (role) assets.roles[chaveDe(role.displayName)] = { name: role.displayName, icon: role.displayIcon };
   });
+  mapas.forEach(({ displayName, listViewIcon, splash }) => {
+    assets.maps[chaveDe(displayName)] = { name: displayName, icon: listViewIcon || splash };
+  });
+  (elos.at(-1)?.tiers || []).forEach(({ tier, tierName, smallIcon, largeIcon }) => {
+    assets.tiers[tier] = { name: tierName, icon: smallIcon || largeIcon };
+  });
+  return assets;
+}
+
+function lerGuardado() {
+  try {
+    return JSON.parse(localStorage.getItem(CHAVE)) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Ícones de agentes, mapas e elos. Ficam guardados no navegador por uma semana. */
+export function useValorantAssets() {
+  const [guardado, setGuardado] = useState(lerGuardado);
 
   useEffect(() => {
-    let active = true;
-
-    const hydrateFromData = (agentsRes, mapsRes, tiersRes) => {
-      const agents = {};
-      const roles = {};
-      const maps = {};
-      const tiers = {};
-
-      (agentsRes?.data || []).forEach((ag) => {
-        if (!ag?.displayName) return;
-        const key = ag.displayName.toLowerCase().trim();
-        agents[key] = {
-          name: ag.displayName,
-          icon: ag.displayIcon || ag.bustPortrait || null,
-          roleName: ag.role?.displayName || null,
-          roleIcon: ag.role?.displayIcon || null
-        };
-        if (ag.role?.displayName && ag.role?.displayIcon) {
-          roles[ag.role.displayName.toLowerCase().trim()] = {
-            name: ag.role.displayName,
-            icon: ag.role.displayIcon
-          };
-        }
-      });
-
-      (mapsRes?.data || []).forEach((mp) => {
-        if (!mp?.displayName) return;
-        const key = mp.displayName.toLowerCase().trim();
-        maps[key] = {
-          name: mp.displayName,
-          icon: mp.listViewIcon || mp.splash || null,
-          splash: mp.splash || null
-        };
-      });
-
-      const tierSets = tiersRes?.data || [];
-      const latestSet = tierSets[tierSets.length - 1];
-      (latestSet?.tiers || []).forEach((t) => {
-        const icon = t?.smallIcon || t?.largeIcon || null;
-        if (typeof t?.tier === 'number') {
-          tiers[String(t.tier)] = {
-            name: t.tierName || '',
-            icon
-          };
-        }
-        if (t?.tierName) {
-          tiers[t.tierName.toLowerCase().trim()] = {
-            name: t.tierName,
-            icon
-          };
-        }
-      });
-
-      return { agents, roles, maps, tiers, loaded: true };
+    if (guardado && Date.now() - guardado.em < VALIDADE_MS) return undefined;
+    let ativo = true;
+    const buscar = async (caminho) => {
+      const resposta = await fetch(`${API}/${caminho}`);
+      if (!resposta.ok) throw new Error(`HTTP ${resposta.status}`);
+      return (await resposta.json()).data || [];
     };
-
-    try {
-      const rawCache = sessionStorage.getItem(CACHE_KEY);
-      if (rawCache) {
-        const parsed = JSON.parse(rawCache);
-        if (parsed?.savedAt && Date.now() - parsed.savedAt < CACHE_TTL_MS && parsed?.payload) {
-          if (active) setAssets(parsed.payload);
-          return () => { active = false; };
-        }
-      }
-    } catch (_) {
-      // Ignora erro de storage
-    }
-
-    Promise.all([
-      fetch('https://valorant-api.com/v1/agents?isPlayableCharacter=true&language=en-US').then(r => r.ok ? r.json() : null),
-      fetch('https://valorant-api.com/v1/maps?language=en-US').then(r => r.ok ? r.json() : null),
-      fetch('https://valorant-api.com/v1/competitivetiers?language=en-US').then(r => r.ok ? r.json() : null)
-    ])
-      .then(([agentsJson, mapsJson, tiersJson]) => {
-        if (!active) return;
-        const payload = hydrateFromData(agentsJson, mapsJson, tiersJson);
-        setAssets(payload);
+    Promise.all(['agents?isPlayableCharacter=true', 'maps', 'competitivetiers'].map(buscar))
+      .then((listas) => {
+        const novo = { em: Date.now(), assets: montar(...listas) };
+        if (ativo) setGuardado(novo);
         try {
-          sessionStorage.setItem(CACHE_KEY, JSON.stringify({ savedAt: Date.now(), payload }));
-        } catch (_) {
-          // Ignora quota de storage
+          localStorage.setItem(CHAVE, JSON.stringify(novo));
+        } catch {
+          // Navegador sem espaço ou em modo restrito: só não guarda
         }
       })
-      .catch((err) => {
-        console.error('[Valorant-API] Falha ao carregar assets:', err);
-        if (active) setAssets(prev => ({ ...prev, loaded: true }));
-      });
+      // Sem as imagens o site mostra os nomes
+      .catch((erro) => console.error('Imagens do Valorant indisponíveis:', erro));
+    return () => { ativo = false; };
+  }, [guardado]);
 
-    return () => { active = false; };
-  }, []);
-
-  return assets;
+  return guardado?.assets || VAZIO;
 }
