@@ -1,8 +1,8 @@
 import { Suspense, useEffect } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Handshake, LogOut, Medal, Scale, Settings, Trophy, User } from 'lucide-react';
+import { Handshake, LogOut, Medal, Scale, Settings, ShieldCheck, Trophy, User } from 'lucide-react';
 import { sessao } from '../api';
-import { Versao } from '../hooks/useDados';
+import { useDados, Versao } from '../hooks/useDados';
 import { useSincronizacao } from '../hooks/useSincronizacao';
 import { Carregando } from './Interface';
 import { Marca } from './Marca';
@@ -19,6 +19,10 @@ const PAGINAS = [
 export default function Layout() {
   const { sincronizando, versao } = useSincronizacao();
   const { pathname } = useLocation();
+  // O servidor confere o admin em cada chamada; aqui só decide se o botão aparece
+  const { dados: conta, tentarDeNovo: recarregarConta } = useDados('/api/conta');
+  const pendentes = conta?.pendentes || 0;
+  const nomeAdmin = pendentes ? `Admin: ${pendentes} ${pendentes === 1 ? 'pedido' : 'pedidos'} de acesso` : 'Admin';
 
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
 
@@ -39,6 +43,17 @@ export default function Layout() {
           </nav>
 
           <div className="flex items-center gap-1 ml-auto -mr-2.5">
+            {conta?.admin && (
+              <NavLink to="/admin" aria-label={nomeAdmin} title={nomeAdmin} className={({ isActive }) =>
+                `relative p-2.5 rounded-lg transition-colors ${isActive ? 'text-texto bg-alto' : 'text-suave hover:text-texto'}`}>
+                <ShieldCheck className="w-5 h-5" />
+                {pendentes > 0 && (
+                  <span className="absolute top-0 right-0 min-w-5 h-5 px-1 rounded-full bg-marca-forte text-white text-xs font-semibold flex items-center justify-center">
+                    {pendentes}
+                  </span>
+                )}
+              </NavLink>
+            )}
             <NavLink to="/conta" aria-label="Minha conta" title="Minha conta" className={({ isActive }) =>
               `p-2.5 rounded-lg transition-colors ${isActive ? 'text-texto bg-alto' : 'text-suave hover:text-texto'}`}>
               <Settings className="w-5 h-5" />
@@ -53,7 +68,7 @@ export default function Layout() {
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6 sm:space-y-8">
         {sincronizando && <p role="status" className="text-sm text-suave animate-pulse">Buscando partidas novas...</p>}
         <Versao value={versao}>
-          <Protecao key={pathname}><Suspense fallback={<Carregando />}><Outlet /></Suspense></Protecao>
+          <Protecao key={pathname}><Suspense fallback={<Carregando />}><Outlet context={{ recarregarConta }} /></Suspense></Protecao>
         </Versao>
       </main>
 

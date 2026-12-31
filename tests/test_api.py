@@ -2,6 +2,7 @@ import pytest
 from sqlalchemy.exc import OperationalError
 
 import banco
+import contas
 import email_api
 import jogadores
 import valorant_api
@@ -13,12 +14,18 @@ CADASTRO = {"nick": "ana", "tag": "#br1", "email": "Ana@x.com", "password": "sen
 @pytest.fixture(autouse=True)
 def conta(monkeypatch):
     monkeypatch.setattr(valorant_api, 'conta', lambda n, t: {"puuid": f"p-{n.lower()}", "name": n.title(), "tag": t.upper()})
+    monkeypatch.setattr(contas, 'avisar_admin', lambda pedido: None)
+
+
+def aprovar_todas(db):
+    db("UPDATE player SET situacao = 'aprovada'")
 
 
 def test_cadastro_e_login(cliente, db):
     assert cliente.post('/register', json=CADASTRO).status_code == 201
     p = db("SELECT nick, player_tag, puuid FROM player")[0]
     assert p == {"nick": 'Ana', "player_tag": 'BR1', "puuid": 'p-ana'}
+    aprovar_todas(db)
     r = cliente.post('/login', json={"email": "ana@X.com", "password": "senha-boa-1"})
     assert r.status_code == 200
     token = {"Authorization": f"Bearer {r.json['access_token']}"}
@@ -70,6 +77,7 @@ def test_recuperar_senha(cliente, db, monkeypatch):
     monkeypatch.setattr(email_api, 'configurado', lambda: True)
     monkeypatch.setattr(email_api, 'enviar', lambda *a: enviados.append(a))
     cliente.post('/register', json=CADASTRO)
+    aprovar_todas(db)
     # A resposta é a mesma, exista ou não a conta
     a = cliente.post('/senha/esqueci', json={"email": "nada@x.com"})
     b = cliente.post('/senha/esqueci', json={"email": "ana@x.com"})
@@ -86,6 +94,7 @@ def test_recuperar_senha(cliente, db, monkeypatch):
 
 def test_trocar_senha_logado(cliente, autorizado, db):
     cliente.post('/register', json=CADASTRO)
+    aprovar_todas(db)
     h = autorizado(db("SELECT id_player FROM player")[0]['id_player'])
     assert cliente.post('/api/conta/senha', json={"atual": "nao", "password": "nova-senha-3"}, headers=h).status_code == 400
     assert cliente.post('/api/conta/senha', json={"atual": "senha-boa-1", "password": "nova-senha-3"}, headers=h).status_code == 200

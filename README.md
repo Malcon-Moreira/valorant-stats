@@ -23,9 +23,17 @@ Testes: `DATABASE=postgresql+psycopg://... python -m pytest tests` (**o banco in
 |---|---|
 | `DATABASE`, `CHAVE_API`, `API_KEY`, `REGION` | Banco, assinatura dos logins (32+ caracteres), API da HenrikDev e região |
 | `GREEN_API_URL`, `GREEN_API_ID`, `GREEN_API_TOKEN`, `WHATSAPP_GROUP_ID` | Mensagens no grupo |
-| `WHATSAPP_ADMIN_ID` | Opcional: quem recebe o aviso de 80% da cota grátis |
+| `WHATSAPP_ADMIN_ID` | Opcional: quem recebe os pedidos de conta e o aviso de 80% da cota grátis |
 | `NEON_API_KEY`, `NEON_PROJECT_ID` | Opcional: cópia semanal do banco e consumo do Neon |
-| `BREVO_API_KEY`, `EMAIL_REMETENTE` | Opcional: recuperação de senha por e-mail |
+| `BREVO_API_KEY`, `EMAIL_REMETENTE` | Opcional: recuperação de senha e avisos de conta por e-mail |
+
+## Contas e admin (`contas.py`)
+
+Uma conta nova nasce pendente e só entra depois que o admin a aprova na tela Admin do site. O aviso de pedido novo vai para `WHATSAPP_ADMIN_ID` ou, sem ele, por e-mail, se o Brevo estiver configurado. Só pode haver um admin, definido direto no banco:
+
+```sql
+UPDATE player SET admin = TRUE WHERE id_player = ...;
+```
 
 ## Tarefas automáticas (`tarefas.py`)
 

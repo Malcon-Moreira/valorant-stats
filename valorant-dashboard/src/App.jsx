@@ -13,6 +13,7 @@ const Hall = lazy(() => import('./pages/Hall'));
 const Comparar = lazy(() => import('./pages/Comparar'));
 const Partida = lazy(() => import('./pages/Partida'));
 const Conta = lazy(() => import('./pages/Conta'));
+const Admin = lazy(() => import('./pages/Admin'));
 
 function Protegido() {
   const assets = useValorantAssets();
@@ -34,6 +35,7 @@ export default function App() {
           <Route path="/comparar" element={<Comparar />} />
           <Route path="/partida/:id" element={<Partida />} />
           <Route path="/conta" element={<Conta />} />
+          <Route path="/admin" element={<Admin />} />
           <Route path="*" element={<Navigate to="/perfil" replace />} />
         </Route>
       </Routes>

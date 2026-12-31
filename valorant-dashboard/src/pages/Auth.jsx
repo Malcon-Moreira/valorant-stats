@@ -8,7 +8,7 @@ import { useDemora } from '../hooks/useDemora';
 
 const TELAS = {
   entrar: { titulo: 'Que bom ver você', descricao: 'Entre para ver suas estatísticas.', botao: 'Entrar' },
-  cadastrar: { titulo: 'Crie sua conta', descricao: 'Use o mesmo nick e a mesma tag do jogo.', botao: 'Criar conta' },
+  cadastrar: { titulo: 'Peça sua conta', descricao: 'Use o mesmo nick e a mesma tag do jogo. O admin libera o acesso.', botao: 'Pedir acesso' },
   esqueci: { titulo: 'Recuperar senha', descricao: 'Vamos enviar um código para o seu e-mail.', botao: 'Enviar código' },
   redefinir: { titulo: 'Nova senha', descricao: 'Digite o código que chegou no e-mail.', botao: 'Trocar senha' }
 };
@@ -54,8 +54,8 @@ export default function Auth() {
       navegar('/perfil', { replace: true });
     },
     cadastrar: async () => {
-      await api('/register', { corpo: { nick, tag, email, password: senha } });
-      irPara('entrar', 'Conta criada. Agora é só entrar.');
+      const { msg } = await api('/register', { corpo: { nick, tag, email, password: senha } });
+      irPara('entrar', msg);
     },
     esqueci: async () => {
       const { msg } = await api('/senha/esqueci', { corpo: { email } });
