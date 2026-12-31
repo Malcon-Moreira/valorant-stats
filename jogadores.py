@@ -26,6 +26,16 @@ class Recusado(Exception):
     """Pedido que a pessoa pode corrigir; a mensagem é mostrada a ela."""
 
 
+class SemAcesso(Exception):
+    """Senha certa, mas a conta não está liberada."""
+
+
+AVISOS = {
+    "pendente": "Sua conta ainda aguarda a aprovação do admin. Tente entrar mais tarde.",
+    "bloqueada": "O acesso desta conta foi removido. Fale com quem administra o site."
+}
+
+
 def _hash(senha):
     if len(senha) < SENHA_MINIMA:
         raise Recusado(f"A senha precisa ter pelo menos {SENHA_MINIMA} caracteres.")
@@ -43,13 +53,14 @@ def _confere(senha, guardada):
 
 def _por_email(conn, email):
     return linha(conn, """
-        SELECT id_player, nick, player_tag AS tag, email, password
+        SELECT id_player, nick, player_tag AS tag, email, password, situacao
         FROM player WHERE LOWER(TRIM(email)) = LOWER(:email)
         ORDER BY (email = :email) DESC, id_player LIMIT 1
     """, email=email.strip())
 
 
 def registrar(nick, tag, email, senha):
+    """Cria a conta pendente, sem acesso até o admin aprovar. Devolve os dados do pedido."""
     nick, tag, email = nick.strip(), tag.strip().lstrip('#').strip(), email.strip()
     if not nick or not tag or '@' not in email:
         raise Recusado("Preencha nick, tag e um e-mail válido.")
@@ -77,16 +88,21 @@ def registrar(nick, tag, email, senha):
             LIMIT 1
         """, puuid=puuid, nick=nick, tag=tag):
             raise Recusado(f"{nick}#{tag} já está cadastrado.")
-        conn.execute(text("""
-            INSERT INTO player (nick, player_tag, email, password, last_updated, puuid)
-            VALUES (:nick, :tag, :email, :senha, '2000-01-01 00:00:00', :puuid)
-        """), {"nick": nick, "tag": tag, "email": email, "senha": senha_hash, "puuid": puuid})
+        id_player = conn.execute(text("""
+            INSERT INTO player (nick, player_tag, email, password, last_updated, puuid, situacao, pedido_em)
+            VALUES (:nick, :tag, :email, :senha, '2000-01-01 00:00:00', :puuid, 'pendente', NOW())
+            RETURNING id_player
+        """), {"nick": nick, "tag": tag, "email": email, "senha": senha_hash, "puuid": puuid}).scalar()
+    return {"id_player": id_player, "nick": nick, "tag": tag}
 
 
 def entrar(email, senha):
     with conectar() as conn:
         conta = _por_email(conn, email)
     if conta and _confere(senha, conta['password']):
+        # Só depois da senha certa, para não revelar a situação da conta a outra pessoa
+        if conta['situacao'] != 'aprovada':
+            raise SemAcesso(AVISOS[conta['situacao']])
         return {"id_player": conta['id_player'], "nick": conta['nick'], "tag": conta['tag']}
     return None
 
@@ -149,7 +165,7 @@ def redefinir_senha(email, codigo, nova):
 
 def listar():
     with conectar() as conn:
-        return linhas(conn, "SELECT id_player, TRIM(nick) AS nick, TRIM(player_tag) AS tag FROM player ORDER BY LOWER(nick)")
+        return linhas(conn, "SELECT id_player, TRIM(nick) AS nick, TRIM(player_tag) AS tag FROM player WHERE situacao <> 'pendente' ORDER BY LOWER(nick)")
 
 
 def buscar(conn, id_player):

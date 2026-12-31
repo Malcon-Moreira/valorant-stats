@@ -9,12 +9,13 @@ from flask_cors import CORS
 from flask_jwt_extended import JWTManager, create_access_token, get_jwt_identity, jwt_required
 from sqlalchemy.exc import InterfaceError, OperationalError
 
+import contas
 import email_api
 import estatisticas
 import jogadores
 import sincronizacao
 import valorant_api
-from jogadores import Recusado
+from jogadores import Recusado, SemAcesso
 from limites import Limitador
 from tarefas import avisar_subidas
 
@@ -46,6 +47,11 @@ def pedido_recusado(erro):
     return jsonify({"msg": str(erro)}), 400
 
 
+@app.errorhandler(SemAcesso)
+def sem_acesso(erro):
+    return jsonify({"msg": str(erro)}), 403
+
+
 @app.errorhandler(ValueError)
 def valor_invalido(erro):
     print(f"[API] Valor inválido em {request.path}: {erro}")
@@ -53,6 +59,12 @@ def valor_invalido(erro):
 
 
 # ---------- Ajudantes ----------
+
+@jwt.token_in_blocklist_loader
+def acesso_removido(_cabecalho, dados):
+    """Confere em cada chamada se a conta continua liberada, mesmo com um login ainda válido."""
+    return not contas.liberada(json.loads(dados['sub'])['id_player'])
+
 
 def usuario():
     return json.loads(get_jwt_identity())['id_player']
@@ -95,8 +107,9 @@ def register():
     if cadastros_por_ip.bloqueado(ip()):
         return muitas_tentativas()
     cadastros_por_ip.registrar(ip())
-    jogadores.registrar(nick, tag, email, senha)
-    return jsonify({"msg": "Usuário criado com sucesso!"}), 201
+    pedido = jogadores.registrar(nick, tag, email, senha)
+    threading.Thread(target=contas.avisar_admin, args=(pedido,), daemon=True).start()
+    return jsonify({"msg": "Pedido enviado. Você poderá entrar assim que o admin aprovar sua conta."}), 201
 
 
 @app.route("/login", methods=["POST"])
@@ -154,6 +167,32 @@ def trocar_senha():
     jogadores.trocar_senha(usuario(), atual, nova)
     erros_por_email.esquecer(chave)
     return jsonify({"msg": "Senha trocada."})
+
+
+@app.route("/api/conta")
+@jwt_required()
+def minha_conta():
+    return jsonify(contas.resumo(usuario()))
+
+
+# ---------- Admin ----------
+
+@app.route("/api/admin/contas")
+@jwt_required()
+def listar_contas():
+    contas.exigir_admin(usuario())
+    return jsonify(contas.listar())
+
+
+@app.route("/api/admin/contas/<int:id_player>", methods=["POST"])
+@jwt_required()
+def mudar_conta(id_player):
+    contas.exigir_admin(usuario())
+    acao, = campos('acao')
+    conta = contas.mudar(id_player, acao)
+    if acao == 'aprovar':
+        threading.Thread(target=contas.avisar_aprovada, args=(conta,), daemon=True).start()
+    return jsonify({"msg": f"{conta['nick']}: {contas.FEITO[acao]}"})
 
 
 # ---------- Dados ----------

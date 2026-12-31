@@ -14,7 +14,7 @@ load_dotenv()
 # pool_recycle: descarta conexões antes de o Neon suspender o banco por inatividade (5 min).
 engine = create_engine(os.getenv('DATABASE'), pool_pre_ping=True, pool_recycle=240)
 
-VERSAO_ESQUEMA = 1
+VERSAO_ESQUEMA = 2
 
 # Só acrescenta: nenhuma coluna ou linha existente é apagada
 MIGRACAO = """
@@ -79,6 +79,16 @@ CREATE TABLE IF NOT EXISTS codigo_senha (
     expira_em TIMESTAMPTZ NOT NULL,
     tentativas INTEGER NOT NULL DEFAULT 0
 );
+
+-- Quem já tinha conta continua com acesso, e as novas nascem pendentes
+ALTER TABLE player
+    ADD COLUMN IF NOT EXISTS situacao TEXT NOT NULL DEFAULT 'aprovada',
+    ADD COLUMN IF NOT EXISTS admin BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS pedido_em TIMESTAMPTZ;
+ALTER TABLE player ALTER COLUMN situacao SET DEFAULT 'pendente';
+
+-- No máximo um admin
+CREATE UNIQUE INDEX IF NOT EXISTS player_admin_unico ON player (admin) WHERE admin;
 """
 
 _trava = threading.Lock()

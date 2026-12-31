@@ -13,6 +13,7 @@ from sqlalchemy import text
 import app as aplicacao
 import banco
 import cache
+import contas
 import jogadores
 import valorant_api
 
@@ -44,6 +45,7 @@ def db(request):
     banco._pronto = False
     cache.limpar()
     jogadores._elos.clear()
+    contas._liberadas.clear()
     valorant_api._liberada_em = 0.0
     for limitador in (aplicacao.erros_por_email, aplicacao.erros_por_ip,
                       aplicacao.codigos_por_email, aplicacao.cadastros_por_ip):
@@ -63,8 +65,8 @@ def jogador(db):
         with banco.conectar():
             pass
         return db("""
-            INSERT INTO player (nick, player_tag, email, password, last_updated, puuid, tier, rr)
-            VALUES (:nick, 'BR1', :email, 'x', '2000-01-01', :puuid, :tier, :rr) RETURNING id_player
+            INSERT INTO player (nick, player_tag, email, password, last_updated, puuid, tier, rr, situacao)
+            VALUES (:nick, 'BR1', :email, 'x', '2000-01-01', :puuid, :tier, :rr, 'aprovada') RETURNING id_player
         """, nick=nick, email=f"{nick}@x.com", **dados)[0]['id_player']
     return criar
 

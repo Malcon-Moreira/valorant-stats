@@ -129,7 +129,7 @@ class Cadastrados:
 
 def carregar_cadastrados():
     with conectar() as conn:
-        return Cadastrados(linhas(conn, "SELECT id_player, nick, player_tag AS tag, puuid FROM player"))
+        return Cadastrados(linhas(conn, "SELECT id_player, nick, player_tag AS tag, puuid FROM player WHERE situacao <> 'pendente'"))
 
 
 # ---------- Gravação ----------
@@ -252,9 +252,10 @@ def reservar_proximo_jogador(id_atual=None):
         return linha(conn, """
             WITH alvo AS (
                 SELECT id_player, last_updated FROM player
-                WHERE last_updated IS NULL
-                   OR last_updated < NOW() - make_interval(mins => :geral)
-                   OR (id_player = :atual AND last_updated < NOW() - make_interval(mins => :proprio))
+                WHERE situacao <> 'pendente' AND (
+                    last_updated IS NULL
+                    OR last_updated < NOW() - make_interval(mins => :geral)
+                    OR (id_player = :atual AND last_updated < NOW() - make_interval(mins => :proprio)))
                 ORDER BY (id_player = :atual) DESC, last_updated ASC NULLS FIRST
                 LIMIT 1
                 FOR UPDATE SKIP LOCKED
@@ -277,7 +278,7 @@ def contar_desatualizados():
     with conectar() as conn:
         return linha(conn, """
             SELECT COUNT(*) AS n FROM player
-            WHERE last_updated IS NULL OR last_updated < NOW() - make_interval(mins => :geral)
+            WHERE situacao <> 'pendente' AND (last_updated IS NULL OR last_updated < NOW() - make_interval(mins => :geral))
         """, geral=SYNC_GERAL_MINUTOS)['n']
 
 
