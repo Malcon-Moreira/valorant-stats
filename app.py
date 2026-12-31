@@ -1,138 +1,242 @@
-import os
 import json
+import os
+import threading
 from datetime import timedelta
+
+import requests
 from flask import Flask, jsonify, request
-from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity
 from flask_cors import CORS
-from models import *
-from resumo import enviar_resumo_semanal
+from flask_jwt_extended import JWTManager, create_access_token, get_jwt_identity, jwt_required
+from sqlalchemy.exc import InterfaceError, OperationalError
+
+import email_api
+import estatisticas
+import jogadores
+import sincronizacao
+import valorant_api
+from jogadores import Recusado
+from limites import Limitador
+from tarefas import avisar_subidas
 
 app = Flask(__name__)
 app.config["JWT_SECRET_KEY"] = os.getenv('CHAVE_API')
 app.config["JWT_ACCESS_TOKEN_EXPIRES"] = timedelta(days=1)
 jwt = JWTManager(app)
-CORS(app)
+# max_age: o navegador guarda a permissão e deixa de fazer uma consulta extra antes de cada chamada
+CORS(app, max_age=7200)
+
+QUINZE_MINUTOS = 15 * 60
+erros_por_email = Limitador(8, QUINZE_MINUTOS)
+erros_por_ip = Limitador(40, QUINZE_MINUTOS)
+codigos_por_email = Limitador(3, QUINZE_MINUTOS)
+cadastros_por_ip = Limitador(10, 3600)
+
+
+# ---------- Erros ----------
+
+@app.errorhandler(OperationalError)
+@app.errorhandler(InterfaceError)
+def banco_fora(erro):
+    print(f"[DB] Indisponível: {str(erro).splitlines()[0]}")
+    return jsonify({"msg": "O serviço está fora do ar no momento. Tente de novo mais tarde."}), 503
+
+
+@app.errorhandler(Recusado)
+def pedido_recusado(erro):
+    return jsonify({"msg": str(erro)}), 400
+
+
+@app.errorhandler(ValueError)
+def valor_invalido(erro):
+    print(f"[API] Valor inválido em {request.path}: {erro}")
+    return jsonify({"msg": "Pedido inválido."}), 400
+
+
+# ---------- Ajudantes ----------
+
+def usuario():
+    return json.loads(get_jwt_identity())['id_player']
+
+
+def campos(*nomes):
+    """Lê textos obrigatórios do corpo do pedido."""
+    dados = request.get_json(silent=True)
+    dados = dados if isinstance(dados, dict) else {}
+    valores = [dados.get(n) for n in nomes]
+    if not all(isinstance(v, str) and v.strip() for v in valores):
+        raise Recusado("Preencha todos os campos.")
+    return valores
+
+
+def ip():
+    # O Cloudflare, na frente do Render, preenche o primeiro; o outro pode ser forjado por quem chama
+    return request.headers.get('CF-Connecting-IP') or request.headers.get('X-Forwarded-For', request.remote_addr or '').split(',')[0].strip()
+
+
+def muitas_tentativas():
+    return jsonify({"msg": "Muitas tentativas. Espere 15 minutos e tente de novo."}), 429
+
+
+def ou_404(valor, msg="Jogador não encontrado"):
+    return (jsonify(valor), 200) if valor is not None else (jsonify({"msg": msg}), 404)
+
+
+# ---------- Conta ----------
+
+@app.route('/health')
+def health():
+    """Resposta leve, sem banco, usada para acordar o Render e mantê-lo acordado."""
+    return jsonify({"status": "ok"})
 
 
 @app.route("/register", methods=["POST"])
 def register():
-    data = request.json or {}
-    if not all(k in data for k in ('nick', 'tag', 'email', 'password')):
-        return jsonify({"msg": "Campos obrigatórios: nick, tag, email, password."}), 400
-
-    sucesso = registrar_jogador(data['nick'], data['tag'], data['email'], data['password'])
-    if sucesso:
-        return jsonify({"msg": "Usuário criado com sucesso!"}), 201
-    return jsonify({"msg": "Erro ao criar usuário ou email já existe."}), 400
-
-
-@app.route('/health', methods=['GET'])
-def health():
-    """Resposta leve, sem banco, usada para manter o Render acordado."""
-    return jsonify({"status": "ok"})
+    nick, tag, email, senha = campos('nick', 'tag', 'email', 'password')
+    if cadastros_por_ip.bloqueado(ip()):
+        return muitas_tentativas()
+    cadastros_por_ip.registrar(ip())
+    jogadores.registrar(nick, tag, email, senha)
+    return jsonify({"msg": "Usuário criado com sucesso!"}), 201
 
 
 @app.route("/login", methods=["POST"])
 def login():
-    data = request.json or {}
-    email = data.get("email", None)
-    password = data.get("password", None)
-
-    user = verificar_login(email, password)
-    if not user:
+    email, senha = campos('email', 'password')
+    chave = email.strip().lower()
+    if erros_por_email.bloqueado(chave) or erros_por_ip.bloqueado(ip()):
+        return muitas_tentativas()
+    conta = jogadores.entrar(email, senha)
+    if not conta:
+        erros_por_email.registrar(chave)
+        erros_por_ip.registrar(ip())
         return jsonify({"msg": "Email ou senha incorretos"}), 401
+    erros_por_email.esquecer(chave)
+    return jsonify(access_token=create_access_token(identity=json.dumps(conta)))
 
-    user_string = json.dumps(user)
-    access_token = create_access_token(identity=user_string)
 
-    return jsonify(access_token=access_token)
+@app.route("/senha/esqueci", methods=["POST"])
+def esqueci_senha():
+    email, = campos('email')
+    if not email_api.configurado():
+        return jsonify({"msg": "A recuperação por e-mail ainda não está ativa. Fale com quem administra o site."}), 503
+    chave = email.strip().lower()
+    if codigos_por_email.bloqueado(chave) or erros_por_ip.bloqueado(ip()):
+        return muitas_tentativas()
+    codigos_por_email.registrar(chave)
+    erros_por_ip.registrar(ip())
+    try:
+        jogadores.pedir_codigo(email)
+    except requests.RequestException as e:
+        print(f"[Email] Falha no envio: {type(e).__name__}")
+        return jsonify({"msg": "Não foi possível enviar o e-mail. Tente de novo mais tarde."}), 502
+    return jsonify({"msg": "Se houver uma conta com este e-mail, o código chega em instantes."})
 
+
+@app.route("/senha/redefinir", methods=["POST"])
+def redefinir_senha():
+    email, codigo, nova = campos('email', 'codigo', 'password')
+    if erros_por_ip.bloqueado(ip()):
+        return muitas_tentativas()
+    erros_por_ip.registrar(ip())
+    jogadores.redefinir_senha(email, codigo, nova)
+    erros_por_email.esquecer(email.strip().lower())
+    return jsonify({"msg": "Senha trocada. Entre com a nova senha."})
+
+
+@app.route("/api/conta/senha", methods=["POST"])
+@jwt_required()
+def trocar_senha():
+    atual, nova = campos('atual', 'password')
+    chave = f"senha:{usuario()}"
+    if erros_por_email.bloqueado(chave):
+        return muitas_tentativas()
+    erros_por_email.registrar(chave)
+    jogadores.trocar_senha(usuario(), atual, nova)
+    erros_por_email.esquecer(chave)
+    return jsonify({"msg": "Senha trocada."})
+
+
+# ---------- Dados ----------
 
 @app.route('/api/sync', methods=['POST'])
 @jwt_required()
 def sincronizar():
     """O site chama esta rota ao abrir; só trabalha se houver dados velhos."""
-    user = json.loads(get_jwt_identity())
-    resultado = sincronizar_desatualizados(id_atual=user['id_player'], limite_segundos=8)
+    resultado = sincronizacao.sincronizar_desatualizados(id_atual=usuario(), limite_segundos=8)
+    if resultado['subidas']:
+        threading.Thread(target=avisar_subidas, args=(resultado['subidas'],), daemon=True).start()
     return jsonify({k: resultado[k] for k in ('status', 'novas_partidas', 'restantes')})
 
 
-@app.route('/api/matches', methods=['GET'])
+@app.route('/api/jogadores')
 @jwt_required()
-def listar_partidas():
-    user_string = get_jwt_identity()
-    user = json.loads(user_string)
-
-    week = request.args.get('week')
-    current_week = get_current_week_start()
-
-    # Lê direto do Neon (a rota /api/sync mantém as partidas atualizadas)
-    profile, partidas, available_weeks = get_painel_jogador(user['id_player'], week)
-
-    return jsonify({
-        "profile": profile,
-        "matches": partidas,
-        "week_start": week or current_week,
-        "current_week": current_week,
-        "available_weeks": available_weeks
-    })
+def listar_jogadores():
+    return jsonify({"eu": usuario(), "jogadores": jogadores.listar()})
 
 
-@app.route('/api/player/<int:id_player>', methods=['GET'])
+@app.route('/api/matches')
 @jwt_required()
-def ver_perfil_jogador(id_player):
-    week = request.args.get('week')
-    current_week = get_current_week_start()
-    profile, partidas, available_weeks = get_painel_jogador(id_player, week)
-    if not profile:
-        return jsonify({"msg": "Jogador não encontrado"}), 404
-
-    return jsonify({
-        "profile": profile,
-        "matches": partidas,
-        "week_start": week or current_week,
-        "current_week": current_week,
-        "available_weeks": available_weeks
-    })
+def minhas_partidas():
+    return ou_404(estatisticas.painel(usuario(), request.args.get('week')))
 
 
-@app.route('/api/leaderboard', methods=['GET'])
+@app.route('/api/player/<int:id_player>')
 @jwt_required()
-def listar_leaderboard():
-    period = request.args.get('period', 'week')
-    week = request.args.get('week')
-    month = request.args.get('month')
-    ranking = get_leaderboard(week_start=week, period=period, month_start=month)
-    return jsonify(ranking)
+def perfil(id_player):
+    return ou_404(estatisticas.painel(id_player, request.args.get('week')))
 
 
-@app.route('/api/cron/update-all', methods=['GET', 'POST'])
-def cron_update_all():
-    cron_token = request.headers.get('Authorization')
-    senha_cron = os.getenv('CRON_SECRET')
-
-    if not senha_cron or cron_token != f"Bearer {senha_cron}":
-        return jsonify({"erro": "Acesso negado. Token de Cron inválido."}), 401
-
-    resultado = sincronizar_desatualizados(limite_segundos=12, pausa=1.5)
-
-    return jsonify({
-        "status": "sucesso",
-        "processados": len(resultado["detalhes"]),
-        "detalhes": resultado["detalhes"]
-    }), 200
+@app.route('/api/player/<int:id_player>/rank')
+@jwt_required()
+def elo(id_player):
+    return ou_404(jogadores.elo(id_player))
 
 
-@app.route('/api/cron/weekly-report', methods=['GET', 'POST'])
-def cron_weekly_report():
-    cron_token = request.headers.get('Authorization')
-    senha_cron = os.getenv('CRON_SECRET')
+@app.route('/api/player/<int:id_player>/elo')
+@jwt_required()
+def evolucao_elo(id_player):
+    return jsonify(estatisticas.evolucao_elo(id_player))
 
-    if not senha_cron or cron_token != f"Bearer {senha_cron}":
-        return jsonify({"erro": "Acesso negado. Token de Cron inválido."}), 401
 
-    resultado, codigo = enviar_resumo_semanal()
-    return jsonify(resultado), codigo
+@app.route('/api/player/<int:id_player>/desempenho')
+@jwt_required()
+def desempenho(id_player):
+    return jsonify(estatisticas.desempenho(id_player, request.args.get('periodo', 'tudo')))
+
+
+@app.route('/api/comparar')
+@jwt_required()
+def comparar():
+    a, b = int(request.args.get('a', '')), int(request.args.get('b', ''))
+    return ou_404(estatisticas.comparar(a, b, request.args.get('periodo', 'tudo')))
+
+
+@app.route('/api/leaderboard')
+@jwt_required()
+def leaderboard():
+    periodo = request.args.get('period', 'week')
+    return jsonify(estatisticas.leaderboard(periodo, request.args.get('month' if periodo == 'month' else 'week')))
+
+
+@app.route('/api/duplas')
+@jwt_required()
+def duplas():
+    return jsonify(estatisticas.duplas(request.args.get('periodo', 'tudo')))
+
+
+@app.route('/api/hall')
+@jwt_required()
+def hall():
+    return jsonify(estatisticas.hall_da_fama())
+
+
+@app.route('/api/partida/<match_id>')
+@jwt_required()
+def partida(match_id):
+    try:
+        return ou_404(sincronizacao.buscar_placar(match_id), "Partida não encontrada")
+    except (valorant_api.LimiteAtingido, valorant_api.ApiIndisponivel):
+        return jsonify({"msg": "A API do Valorant está ocupada. Tente de novo em um minuto."}), 503
 
 
 if __name__ == '__main__':

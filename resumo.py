@@ -1,36 +1,20 @@
-"""Resumo semanal enviado ao grupo do WhatsApp pela Green-API."""
-import os
-from datetime import datetime, timedelta
+"""Textos enviados ao grupo do WhatsApp: semana, mês, dia e subidas de elo."""
+from datetime import timedelta
 
-import requests
+import estatisticas
+import whatsapp
+from agentes import CLASSES
+from imagem import gerar_imagem_leaderboard
+from periodos import FORMATO, agora_brt, anterior, limites
 
-from models import (
-    gerar_imagem_leaderboard, get_current_week_start, get_leaderboard, liberar_resumo, reservar_resumo
-)
+MESES = ('janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto',
+         'setembro', 'outubro', 'novembro', 'dezembro')
 
 
-def enviar_resumo_semanal():
-    """Envia o resumo da semana passada, no máximo uma vez. Devolve (resultado, código HTTP)."""
-    segunda_atual = datetime.strptime(get_current_week_start(), '%Y-%m-%d')
-    segunda_passada_dt = segunda_atual - timedelta(days=7)
-    domingo_passado_dt = segunda_atual - timedelta(days=1)
-
-    semana_passada_str = segunda_passada_dt.strftime('%Y-%m-%d')
-    periodo_fmt = f"{segunda_passada_dt.strftime('%d/%m')} a {domingo_passado_dt.strftime('%d/%m')}"
-
-    dados = get_leaderboard(week_start=semana_passada_str, period='week')
-
-    if not dados.get('highlights') or not dados.get('ranking'):
-        return {
-            "status": "ignorado",
-            "msg": f"Nenhuma partida registrada na semana {periodo_fmt}."
-        }, 200
-
+def _texto_placar(titulo, rotulo, dados):
     hl = dados['highlights']
-    best_class = dados.get('best_by_class', {})
-
     linhas = [
-        f"🏆 *RESUMO SEMANAL - VALOSTATS* ({periodo_fmt})\n",
+        f"🏆 *{titulo}* ({rotulo})\n",
         f"👑 *MVP:* {hl['mvp']['nick']} ({hl['mvp']['rating']} pts | K/D {hl['mvp']['kd']})",
         f"👎 *Fracassado:* {hl['worst']['nick']} ({hl['worst']['rating']} pts | K/D {hl['worst']['kd']})",
         f"🔫 *Kills/jogo:* {hl['top_kills']['nick']} ({hl['top_kills']['media_kills']})",
@@ -38,47 +22,52 @@ def enviar_resumo_semanal():
         f"💀 *Mais mortes:* {hl['most_deaths']['nick']} ({hl['most_deaths']['total_deaths']})",
         f"🥇 *Mais vitórias:* {hl['most_wins']['nick']} ({hl['most_wins']['vitorias']})\n"
     ]
-
-    if best_class:
+    melhores = dados['best_by_class']
+    if melhores:
         linhas.append("🎭 *Melhores por Classe:*")
-        for role in ['Duelist', 'Initiator', 'Controller', 'Sentinel']:
-            if role in best_class:
-                p = best_class[role]
-                linhas.append(f"• *{role}:* {p['nick']} ({p['rating']} pts)")
+        linhas += [f"• *{c}:* {melhores[c]['nick']} ({melhores[c]['rating']} pts)" for c in CLASSES if c in melhores]
+    return "\n".join(linhas)
 
-    mensagem = "\n".join(linhas)[:1020]
-    img_buffer = gerar_imagem_leaderboard(dados, periodo_fmt)
 
-    media_url = os.getenv('GREEN_API_MEDIA_URL') or os.getenv('GREEN_API_URL')
-    id_instance = os.getenv('GREEN_API_ID')
-    api_token = os.getenv('GREEN_API_TOKEN')
-    group_id = os.getenv('WHATSAPP_GROUP_ID')
+def periodo_encerrado(periodo):
+    """(chave de envio, início, fim) da última semana ou do último mês completo."""
+    inicio = anterior(periodo, limites(periodo)[0])
+    nome = 'mes' if periodo == 'month' else 'semana'
+    return f"{nome}:{inicio.strftime(FORMATO)}", inicio, limites(periodo, inicio.strftime(FORMATO))[1]
 
-    if not all([media_url, id_instance, api_token, group_id]):
-        return {"erro": "Variáveis da Green-API não configuradas no Render."}, 500
 
-    url_envio = f"{media_url}/waInstance{id_instance}/sendFileByUpload/{api_token}"
-    data_payload = {
-        "chatId": group_id,
-        "caption": mensagem
-    }
-    files_payload = {
-        "file": ("placar_semanal.png", img_buffer, "image/png")
-    }
+def enviar_placar(periodo):
+    """Envia o placar do período encerrado. Devolve False se não havia o que enviar."""
+    chave, inicio, fim = periodo_encerrado(periodo)
+    dados = estatisticas.leaderboard(periodo, inicio.strftime(FORMATO))
+    if not dados['ranking']:
+        return False
+    mensal = periodo == 'month'
+    if mensal:
+        rotulo = f"{MESES[inicio.month - 1]} de {inicio.year}"
+    else:
+        rotulo = f"{inicio.strftime('%d/%m')} a {(fim - timedelta(days=1)).strftime('%d/%m')}"
+    texto = _texto_placar(f"RESUMO {'MENSAL' if mensal else 'SEMANAL'} - VALOSTATS", rotulo, dados)
+    return whatsapp.enviar_uma_vez(
+        chave, whatsapp.grupo(), texto, gerar_imagem_leaderboard(dados, rotulo, mensal))
 
-    if not reservar_resumo(semana_passada_str):
-        return {"status": "ja_enviado", "msg": f"O resumo de {periodo_fmt} já foi enviado."}, 200
 
-    try:
-        res = requests.post(url_envio, data=data_payload, files=files_payload, timeout=20)
-    except requests.exceptions.ReadTimeout:
-        # A mensagem pode ter saído; melhor não arriscar um envio repetido
-        return {"status": "erro", "motivo": "A Green-API não respondeu a tempo."}, 500
-    except Exception as e:
-        liberar_resumo(semana_passada_str)
-        return {"status": "erro", "motivo": str(e)}, 500
+def enviar_destaque_do_dia():
+    ontem = agora_brt().replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    melhor = estatisticas.destaque_do_dia(ontem)
+    if not melhor:
+        return False
+    partidas = f"{melhor['partidas']} partida{'s' if melhor['partidas'] > 1 else ''}"
+    return whatsapp.enviar_uma_vez(
+        f"dia:{ontem.strftime(FORMATO)}", whatsapp.grupo(),
+        f"⭐ *Destaque de ontem ({ontem.strftime('%d/%m')}):* {melhor['nick']}\n"
+        f"{partidas}, {melhor['vitorias']} vitória{'s' if melhor['vitorias'] != 1 else ''}, "
+        f"K/D {melhor['kd']} e {melhor['media_kills']} kills por jogo."
+    )
 
-    if res.status_code != 200:
-        liberar_resumo(semana_passada_str)
-        return {"status": "erro", "detalhe": res.text}, res.status_code
-    return {"status": "sucesso", "msg": "Imagem e resumo enviados no WhatsApp!"}, 200
+
+def enviar_subida(subida):
+    return whatsapp.enviar_uma_vez(
+        f"elo:{subida['id_player']}:{subida['match_id']}", whatsapp.grupo(),
+        f"🚀 *{subida['nick']}* subiu para *{subida['tier_nome']}*!"
+    )
