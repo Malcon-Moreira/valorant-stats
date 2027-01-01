@@ -75,7 +75,7 @@ def registrar(nick, tag, email, senha):
         nick, tag = conta.get('name') or nick, conta.get('tag') or tag
     except (valorant_api.LimiteAtingido, valorant_api.ApiIndisponivel) as e:
         # Não impede o cadastro: a sincronização descobre o identificador depois
-        print(f"[Cadastro] Nick não conferido: {e or 'limite da API'}")
+        print(f"[Cadastro] Nick não conferido: {str(e) or 'limite da API'}")
 
     with conectar() as conn:
         # Um cadastro por vez, para dois pedidos simultâneos não criarem a mesma conta
@@ -193,7 +193,7 @@ def elo(id_player):
     try:
         atual = valorant_api.elo_atual(jogador)
     except (valorant_api.LimiteAtingido, valorant_api.ApiIndisponivel) as e:
-        print(f"[Elo] {jogador['nick']}: {e or 'limite da API'}")
+        print(f"[Elo] {jogador['nick']}: {str(e) or 'limite da API'}")
         atual = None
     if not atual:
         return {"rank": elo_guardado(jogador), "ao_vivo": False}
