@@ -207,9 +207,10 @@ function Numeros({ partidas, anterior }) {
   return (
     <section aria-label="Resumo da semana" className="painel overflow-hidden">
       <Sequencia partidas={partidas} />
-      <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-px bg-linha border-y border-linha">
+      {/* Semanas antigas têm menos números; os que existem ocupam a linha toda */}
+      <dl className="flex flex-wrap gap-px bg-linha border-y border-linha">
         {itens.map(([titulo, campo, casas, sufixo = '']) => (
-          <div key={titulo} className="bg-painel px-5 sm:px-6 py-5 min-w-0">
+          <div key={titulo} className="grow basis-2/5 sm:basis-1/4 lg:basis-0 bg-painel px-5 sm:px-6 py-5 min-w-0">
             <dt className="text-sm text-suave">{titulo}</dt>
             <dd className="placar text-4xl mt-2">{numero(atual[campo], casas)}{sufixo}</dd>
             {anterior && anterior[campo] !== null && <dd className="mt-2"><Variacao valor={atual[campo] - anterior[campo]} casas={casas} /></dd>}

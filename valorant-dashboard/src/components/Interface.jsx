@@ -138,9 +138,13 @@ export const Jogador = ({ id, nick, tag, className = '' }) => {
 
 /** Avatar e nome lado a lado, para listas. */
 export const Pessoa = ({ id, nick, tag }) => (
-  <span className="inline-flex items-center gap-3 min-w-0 align-middle">
-    <Avatar id={id} nick={nick} />
-    <Jogador id={id} nick={nick} tag={tag} className="font-semibold text-texto break-words min-w-0" />
+  <span className="inline-flex items-center gap-2 sm:gap-3 min-w-0 align-middle">
+    <Avatar id={id} nick={nick} className="w-8 h-8 sm:w-9 sm:h-9 text-sm" />
+    <span className="min-w-0">
+      <Jogador id={id} nick={nick} className="font-semibold text-texto break-words" />
+      {/* No celular a tag tiraria espaço dos números */}
+      {tag && <span className="hidden sm:inline text-apagado">#{tag}</span>}
+    </span>
   </span>
 );
 
@@ -160,7 +164,7 @@ export const Medida = ({ children, parte, cor = 'bg-ganho', className = '' }) =>
  */
 export function Tabela({ colunas, linhas, chave }) {
   const classe = ({ alinhar = 'center', extra }) =>
-    `px-3 first:pl-4 last:pr-4 sm:first:pl-6 sm:last:pr-6 py-3 ${{ left: 'text-left', center: 'text-center', right: 'text-right' }[alinhar]} ${extra ? 'hidden md:table-cell' : ''}`;
+    `px-2 sm:px-3 first:pl-4 last:pr-4 sm:first:pl-6 sm:last:pr-6 py-3 ${{ left: 'text-left', center: 'text-center', right: 'text-right' }[alinhar]} ${extra ? 'hidden md:table-cell' : ''}`;
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-collapse text-sm sm:text-[0.9375rem] tabular-nums">
