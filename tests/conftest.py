@@ -17,17 +17,21 @@ import contas
 import jogadores
 import valorant_api
 
-# O banco como estava antes das melhorias, para os testes passarem pela migração
+# O banco como estava antes das melhorias, para os testes passarem pela migração.
+# Os DEFAULT das colunas obrigatórias só existem aqui, para encurtar os testes
 ESQUEMA_ANTIGO = """
 DROP SCHEMA public CASCADE; CREATE SCHEMA public;
 CREATE TABLE player (
-    id_player SERIAL PRIMARY KEY, nick VARCHAR(50), player_tag VARCHAR(20), email VARCHAR(120) UNIQUE,
-    password VARCHAR(255), last_updated TIMESTAMP, card_url TEXT
+    id_player INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, nick TEXT NOT NULL, player_tag VARCHAR NOT NULL,
+    email TEXT NOT NULL DEFAULT 'x' UNIQUE, password TEXT NOT NULL DEFAULT 'x', card_url VARCHAR(255), elo VARCHAR(50) DEFAULT 'Unranked',
+    rr INTEGER DEFAULT 0, last_updated TIMESTAMP DEFAULT '2000-01-01'
 );
 CREATE TABLE stats (
-    id_player INTEGER REFERENCES player, date {tipo_data}, week INTEGER, agent VARCHAR(50), kills INTEGER,
-    deaths INTEGER, score INTEGER, headshot_percent NUMERIC(5,2), class VARCHAR(50), match_id VARCHAR(100),
-    result VARCHAR(20), map VARCHAR(50), enemy_avg_tier NUMERIC(5,2), UNIQUE (id_player, match_id)
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, date {tipo_data}, week INTEGER NOT NULL DEFAULT 0, agent TEXT NOT NULL,
+    kills INTEGER NOT NULL DEFAULT 0, deaths INTEGER NOT NULL DEFAULT 0, score INTEGER NOT NULL DEFAULT 0,
+    headshot_percent NUMERIC NOT NULL DEFAULT 0,
+    class TEXT NOT NULL, match_id TEXT NOT NULL, id_player INTEGER REFERENCES player ON DELETE CASCADE,
+    result VARCHAR(50), map VARCHAR(50), enemy_avg_tier NUMERIC DEFAULT 0, UNIQUE (id_player, match_id)
 );
 """
 
